@@ -114,6 +114,10 @@ jobs:
               sys.exit(1)
           print('Supply-chain and Trojan-Source security guard passed.')
           PY
+      - name: Check Markdown for XML-forbidden characters
+        run: |
+          (cd tools/markdown-xml && python3 -m unittest)
+          python3 tools/markdown-xml/check_markdown_xml.py
 
   # Shellcheck and the test suites of the Linux scripts. The tests run the
   # scripts against stand-ins (Steam, Proton, Nix, xset, D-Bus): no GPU, game
