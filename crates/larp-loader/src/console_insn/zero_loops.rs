@@ -85,7 +85,11 @@ pub(super) fn build_zero_loop_thunk(
     let jnz_disp_at = code.len() - 1;
 
     if let Some(stats_off) = stats_page_offset {
-        emit_lock_inc_rip(&mut code, thunk_offset, stats_off + THUNK_ALIGNED_HITS_OFFSET);
+        emit_lock_inc_rip(
+            &mut code,
+            thunk_offset,
+            stats_off + THUNK_ALIGNED_HITS_OFFSET,
+        );
     }
 
     // .aligned: mov qword [rax + 8k], 0 for the line's eight quadwords;
@@ -106,7 +110,11 @@ pub(super) fn build_zero_loop_thunk(
     let jnz_rel = (unaligned_entry as isize) - ((jnz_disp_at as isize) + 1);
     code[jnz_disp_at] = jnz_rel as i8 as u8;
     if let Some(stats_off) = stats_page_offset {
-        emit_lock_inc_rip(&mut code, thunk_offset, stats_off + THUNK_UNALIGNED_FALLBACKS_OFFSET);
+        emit_lock_inc_rip(
+            &mut code,
+            thunk_offset,
+            stats_off + THUNK_UNALIGNED_FALLBACKS_OFFSET,
+        );
     }
     let unaligned_loop_start = code.len();
     code.extend_from_slice(&[0x0F, 0x01, 0xFC]);
@@ -247,24 +255,26 @@ fn stats_enabled() -> bool {
 fn start_stats_reporter() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
-        let _ = std::thread::Builder::new().name("clzero-stats".into()).spawn(|| {
-            let mut last = (0u64, 0u64, 0u64);
-            loop {
-                std::thread::sleep(std::time::Duration::from_secs(10));
-                let (aligned, unaligned) = clzero_thunk_stats();
-                let emulated = super::EMULATED.load(Relaxed);
-                if (aligned, unaligned, emulated) == last {
-                    continue;
+        let _ = std::thread::Builder::new()
+            .name("clzero-stats".into())
+            .spawn(|| {
+                let mut last = (0u64, 0u64, 0u64);
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                    let (aligned, unaligned) = clzero_thunk_stats();
+                    let emulated = super::EMULATED.load(Relaxed);
+                    if (aligned, unaligned, emulated) == last {
+                        continue;
+                    }
+                    last = (aligned, unaligned, emulated);
+                    tracing::info!(
+                        aligned_hits = aligned,
+                        unaligned_fallbacks = unaligned,
+                        exceptions_emulated = emulated,
+                        "clzero thunk stats"
+                    );
                 }
-                last = (aligned, unaligned, emulated);
-                tracing::info!(
-                    aligned_hits = aligned,
-                    unaligned_fallbacks = unaligned,
-                    exceptions_emulated = emulated,
-                    "clzero thunk stats"
-                );
-            }
-        });
+            });
     });
 }
 
@@ -288,12 +298,17 @@ pub(super) fn emit_zero_thunks(block: *mut u8, with_stats: bool) -> anyhow::Resu
         let thunk_offset = usize::from(reg) * ZERO_THUNK_SIZE;
         let code = build_zero_loop_thunk(reg, thunk_offset, stats_off);
         // SAFETY: the thunk fits its slot of the block's first page.
-        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), block.add(thunk_offset), code.len()) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(code.as_ptr(), block.add(thunk_offset), code.len())
+        };
     }
     let mut old = 0;
     // SAFETY: the block's first page, which this module owns.
     if unsafe { VirtualProtect(block as _, 4096, PAGE_EXECUTE_READ, &mut old) } == 0 {
-        anyhow::bail!("VirtualProtect(clzero thunks) failed: {}", std::io::Error::last_os_error());
+        anyhow::bail!(
+            "VirtualProtect(clzero thunks) failed: {}",
+            std::io::Error::last_os_error()
+        );
     }
     // SAFETY: as above.
     unsafe { FlushInstructionCache(GetCurrentProcess(), block as _, 4096) };
@@ -308,7 +323,10 @@ pub(super) fn emit_zero_thunks(block: *mut u8, with_stats: bool) -> anyhow::Resu
 /// `base` is the mapped image `info` describes, and no title code runs in
 /// it yet.
 #[cfg(windows)]
-pub(crate) unsafe fn patch_clzero_loops(base: usize, info: &larp_pe::ImageInfo) -> anyhow::Result<usize> {
+pub(crate) unsafe fn patch_clzero_loops(
+    base: usize,
+    info: &larp_pe::ImageInfo,
+) -> anyhow::Result<usize> {
     if host_has_clzero() {
         return Ok(0);
     }
@@ -317,7 +335,11 @@ pub(crate) unsafe fn patch_clzero_loops(base: usize, info: &larp_pe::ImageInfo) 
         return Ok(0);
     }
     let mut section_sites: Vec<(usize, usize, Vec<(usize, usize, u8)>)> = Vec::new();
-    for section in info.sections.iter().filter(|s| s.characteristics & SCN_MEM_EXECUTE != 0) {
+    for section in info
+        .sections
+        .iter()
+        .filter(|s| s.characteristics & SCN_MEM_EXECUTE != 0)
+    {
         let start = base + section.rva as usize;
         let len = section.virtual_size as usize;
         if len < 12 {
@@ -349,7 +371,10 @@ pub(crate) unsafe fn patch_clzero_loops(base: usize, info: &larp_pe::ImageInfo) 
         let mut old = 0;
         // SAFETY: the section's own pages, given their protection back below.
         if unsafe { VirtualProtect(start as _, len, PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
-            anyhow::bail!("VirtualProtect(clzero code) failed: {}", std::io::Error::last_os_error());
+            anyhow::bail!(
+                "VirtualProtect(clzero code) failed: {}",
+                std::io::Error::last_os_error()
+            );
         }
         // SAFETY: writable now, and no title code runs yet.
         let code = unsafe { std::slice::from_raw_parts_mut(start as *mut u8, len) };
@@ -361,7 +386,11 @@ pub(crate) unsafe fn patch_clzero_loops(base: usize, info: &larp_pe::ImageInfo) 
         }
         patched += res?;
     }
-    tracing::info!(patched, stats = with_stats, "clzero: zeroing loops made native calls (LARP_PATCH_CLZERO=0 emulates them)");
+    tracing::info!(
+        patched,
+        stats = with_stats,
+        "clzero: zeroing loops made native calls (LARP_PATCH_CLZERO=0 emulates them)"
+    );
     Ok(patched)
 }
 
@@ -382,11 +411,20 @@ mod tests {
                 let bytes = build_zero_loop_thunk(reg, thunk_offset, stats_off);
                 assert!(bytes.len() <= ZERO_THUNK_SIZE);
                 let base_ip = 0x10_0000u64;
-                let mut dec = Decoder::with_ip(64, &bytes, base_ip + thunk_offset as u64, DecoderOptions::NONE);
+                let mut dec = Decoder::with_ip(
+                    64,
+                    &bytes,
+                    base_ip + thunk_offset as u64,
+                    DecoderOptions::NONE,
+                );
                 let mut inc_targets = Vec::new();
                 while dec.can_decode() {
                     let ins = dec.decode();
-                    assert_ne!(dec.last_error(), DecoderError::InvalidInstruction, "reg={reg}");
+                    assert_ne!(
+                        dec.last_error(),
+                        DecoderError::InvalidInstruction,
+                        "reg={reg}"
+                    );
                     if ins.code() == Code::Inc_rm64 && ins.has_lock_prefix() {
                         inc_targets.push(ins.ip_rel_memory_address() - base_ip);
                     }
@@ -409,7 +447,12 @@ mod tests {
                     .position(|w| w == [0x0F, 0x01, 0xFC])
                     .expect("unaligned clzero loop present");
                 let d = classify(&bytes[clzero_pos..], 0x1000 + clzero_pos as u64);
-                assert_eq!(d.op, Some(Op::ZeroLoop { limit: usize::from(reg) }));
+                assert_eq!(
+                    d.op,
+                    Some(Op::ZeroLoop {
+                        limit: usize::from(reg)
+                    })
+                );
             }
         }
     }
@@ -436,7 +479,10 @@ mod tests {
         assert_eq!(count, 1);
         assert_eq!(buf[24], 0xE8);
         let expected_rel = (thunks + 2 * ZERO_THUNK_SIZE) as i64 - (at + 24 + 5) as i64;
-        assert_eq!(&buf[25..29], &i32::try_from(expected_rel).unwrap().to_le_bytes());
+        assert_eq!(
+            &buf[25..29],
+            &i32::try_from(expected_rel).unwrap().to_le_bytes()
+        );
         assert_eq!(&buf[29..36], &[0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00]);
         assert_eq!(&buf[5..17], &loop_bytes);
     }
@@ -474,7 +520,14 @@ mod tests {
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
         };
         // SAFETY: a fresh page for the thunks, freed at the end.
-        let page = unsafe { VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as *mut u8;
+        let page = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                4096,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        } as *mut u8;
         assert!(!page.is_null());
         let base = emit_zero_thunks(page, false).unwrap();
         #[repr(C, align(64))]
@@ -502,7 +555,10 @@ mod tests {
         assert_eq!(end_rax, limit);
         assert_eq!(out_rdx, limit);
         assert_eq!(out_r8, 0x1234_5678_9ABC_DEF0);
-        assert_eq!(zf_set, 1, "the last cmp rax, rdx sets ZF when they are equal");
+        assert_eq!(
+            zf_set, 1,
+            "the last cmp rax, rdx sets ZF when they are equal"
+        );
         assert!(buf.0[..64].iter().all(|&b| b == 0xA5));
         assert!(buf.0[64..64 * 6].iter().all(|&b| b == 0));
         assert!(buf.0[64 * 6..].iter().all(|&b| b == 0xA5));
