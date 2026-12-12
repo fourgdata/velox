@@ -3192,3 +3192,99 @@ mod tests {
         }
     }
 }
+
+// The crowd and traffic density settings (`larp_hle::population`): the
+// title's density getters, detoured so that each multiplier is scaled on
+// return. From VODKA (skuza-oss/vodka, GPL-3.0-or-later).
+
+static ORIG_PED_DESIRED_SCALE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_PED_SCENARIO_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_DENSITY: AtomicUsize = AtomicUsize::new(0);
+static ORIG_VEHICLE_PARKED_DENSITY: AtomicUsize = AtomicUsize::new(0);
+
+/// The scales the detours multiply by, beside them so that each is one
+/// RIP-relative operand (`larp_hle::population::set_hook_targets`).
+static HOOK_CROWD_CAP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+static HOOK_CROWD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+static HOOK_TRAFFIC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+
+/// A detour that calls the getter as it was and multiplies the `f32` it
+/// returns in `xmm0` by a scale. The flags are kept; the stack is aligned
+/// for the call (8 at entry, 16 after `pushfq`, the 32 bytes of home space).
+macro_rules! population_hook {
+    ($name:ident, $orig:ident, $scale:ident) => {
+        #[unsafe(naked)]
+        extern "C" fn $name() {
+            core::arch::naked_asm!(
+                "pushfq",
+                "sub rsp, 0x20",
+                "call qword ptr [rip + {orig}]",
+                "vmulss xmm0, xmm0, dword ptr [rip + {scale}]",
+                "add rsp, 0x20",
+                "popfq",
+                "ret",
+                orig = sym $orig,
+                scale = sym $scale,
+            )
+        }
+    };
+}
+
+population_hook!(ped_desired_scale_hook, ORIG_PED_DESIRED_SCALE, HOOK_CROWD_CAP);
+population_hook!(ped_density_hook, ORIG_PED_DENSITY, HOOK_CROWD);
+population_hook!(ped_scenario_density_hook, ORIG_PED_SCENARIO_DENSITY, HOOK_CROWD);
+population_hook!(vehicle_density_hook, ORIG_VEHICLE_DENSITY, HOOK_TRAFFIC);
+population_hook!(vehicle_parked_density_hook, ORIG_VEHICLE_PARKED_DENSITY, HOOK_TRAFFIC);
+
+/// Detours the title's population density getters in the image at `base`,
+/// so the crowd and traffic density settings change the title's spawns
+/// live. A group (crowd, traffic) only takes effect when all its getters
+/// were placed; the other stays at the title's own density. Call before
+/// the title runs.
+pub fn population(blake3_hex: &str, base: usize) {
+    let Some(p) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.population.as_ref()) else {
+        tracing::warn!("hook: none for this build (population): crowd and traffic density stay as the title has them");
+        larp_hle::population::mark_hooked(false, false);
+        return;
+    };
+    let place = |name: &str, f: &larp_game::hooks::Function, hook: usize, slot: &AtomicUsize| -> bool {
+        // SAFETY: the table is for this exact image (its hash), mapped at
+        // `base`; the detour checks the entry bytes, and no title code runs yet.
+        match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, hook, slot) } {
+            Ok(()) => {
+                tracing::debug!("hook: {name} at title+{:#x} (population)", f.rva);
+                true
+            }
+            Err(e) => {
+                tracing::warn!("hook: {name} at title+{:#x} not placed: {e} (population)", f.rva);
+                false
+            }
+        }
+    };
+    let crowd = [
+        ("ped desired scale", &p.ped_desired_scale, ped_desired_scale_hook as *const () as usize, &ORIG_PED_DESIRED_SCALE),
+        ("ped density", &p.ped_density, ped_density_hook as *const () as usize, &ORIG_PED_DENSITY),
+        ("ped scenario density", &p.ped_scenario_density, ped_scenario_density_hook as *const () as usize, &ORIG_PED_SCENARIO_DENSITY),
+    ];
+    let traffic = [
+        ("vehicle density", &p.vehicle_density, vehicle_density_hook as *const () as usize, &ORIG_VEHICLE_DENSITY),
+        ("vehicle parked density", &p.vehicle_parked_density, vehicle_parked_density_hook as *const () as usize, &ORIG_VEHICLE_PARKED_DENSITY),
+    ];
+    // A group stops at its first getter not placed: a detour placed before it
+    // keeps multiplying by its scale, which stays 1 while the group is not marked.
+    let crowd_placed = crowd.iter().take_while(|&&(n, f, h, s)| place(n, f, h, s)).count();
+    let traffic_placed = traffic.iter().take_while(|&&(n, f, h, s)| place(n, f, h, s)).count();
+    let (crowd_ok, traffic_ok) = (crowd_placed == crowd.len(), traffic_placed == traffic.len());
+    if crowd_ok && traffic_ok {
+        tracing::info!("hook: population density getters placed (crowd_density and traffic_density in settings.ini)");
+    }
+    if !crowd_ok {
+        tracing::warn!("hook: crowd density: {crowd_placed} of {} getters placed; it stays at 100%", crowd.len());
+    }
+    if !traffic_ok {
+        tracing::warn!("hook: traffic density: {traffic_placed} of {} getters placed; it stays at 100%", traffic.len());
+    }
+    larp_hle::population::set_hook_targets(&HOOK_CROWD_CAP, &HOOK_CROWD, &HOOK_TRAFFIC);
+    larp_hle::population::mark_hooked(crowd_ok, traffic_ok);
+}

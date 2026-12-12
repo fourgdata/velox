@@ -319,6 +319,16 @@ fn env_with(
         lookup(var)?
     };
     let value = match s.target {
+        // One of the option's own values, by its text (`50%`), or a part of
+        // the title's own number from 0 to 1.5.
+        Target::CrowdDensity | Target::TrafficDensity => {
+            let t = text.trim();
+            s.choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value)
+                .or_else(|| t.parse::<f64>().ok().filter(|v| (0.0..=1.5).contains(v)))
+        }
         // One of the option's own values, by its text (as `settings.ini`
         // takes it), or a part of the output's size.
         Target::UpscalerScale => {
@@ -471,6 +481,7 @@ fn env_values(s: &Setting) -> String {
         Target::HdrPaperWhite => format!("{}, or a number of nits from 80 to 500", names()),
         Target::HdrPeakNits => format!("{}, or a number of nits from 200 to 10000", names()),
         Target::Language => format!("auto, system, {}", names()),
+        Target::CrowdDensity | Target::TrafficDensity => format!("{}, or a number from 0 to 1.5", names()),
     }
 }
 
@@ -506,6 +517,8 @@ fn ours(target: Target, value: Option<f64>) {
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
+        Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
+        Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -565,6 +578,8 @@ fn ours_status(target: Target) -> String {
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::WeatherFix => crate::weather::status(),
+        Target::CrowdDensity => crate::population::crowd_status(),
+        Target::TrafficDensity => crate::population::traffic_status(),
         Target::Language
         | Target::FirstPerson
         | Target::Vignette
@@ -1162,7 +1177,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::HdrPaperWhite
             | Target::HdrPeakNits
             | Target::Fov(_)
-            | Target::Language => None,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => None,
         }
     }
 }
@@ -1217,7 +1234,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::HdrPaperWhite
             | Target::HdrPeakNits
             | Target::Fov(_)
-            | Target::Language => {}
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => {}
         }
     }
 }
