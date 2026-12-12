@@ -73,6 +73,10 @@ jobs:
         if: matrix.variant == 'release'
         run: cargo test --locked -p velox
 
+      - name: Test the console instruction translation
+        if: matrix.variant == 'release'
+        run: cargo test --locked -p larp-loader --lib console_insn
+
       - name: Package
         shell: pwsh
         run: |
