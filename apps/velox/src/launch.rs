@@ -26,6 +26,17 @@ pub fn hidden(cmd: &mut Command) -> &mut Command {
 pub const ENGINE_EXE: &str = "velox-engine.exe";
 const OLDER_ENGINE_EXE: &str = "larp.exe";
 
+/// Engine switches Velox turns on for every start; `extra.env`, read after
+/// them, can turn each off. `LARP_COMMITTED_RT_PLACED_TEST`: render targets
+/// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
+/// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
+/// the title's command-list recording threads raised to its job threads'
+/// priority (LarpCity #6004).
+const VELOX_DEFAULTS: [(&str, &str); 2] = [
+    ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
+    ("LARP_OPT_RECORD_PRIORITY", "1"),
+];
+
 pub fn engine(root: &Path) -> Option<PathBuf> {
     let bin = root.join("bin");
     [ENGINE_EXE, OLDER_ENGINE_EXE]
@@ -97,6 +108,9 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
         .env("LARP_DS_TRIGGERS", "1")
         .env("LARP_PROMPTS", "auto")
         .env("LARP_TRAINER", "1");
+    for (name, value) in VELOX_DEFAULTS {
+        cmd.env(name, value);
+    }
     for (name, value) in config::engine_env(s) {
         match value {
             Some(v) => cmd.env(name, v),
