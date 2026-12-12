@@ -1,0 +1,62 @@
+name: Velox release build
+
+# Builds larp.exe with the `velox` profile (fat LTO, one codegen unit) for
+# x86-64-v3 (AVX2) CPUs, compiles the replacement shaders, and uploads both
+# with packaging/user.env as one artifact to drop into an existing Larp folder.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['velox-*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Name the build
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then name="${GITHUB_REF_NAME}"; else name="velox-$(git rev-parse --short=8 HEAD)"; fi
+          echo "LARP_BUILD=$name" >> "$GITHUB_ENV"
+          echo "VELOX_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: velox-profile
+
+      - name: Build larp.exe (velox profile)
+        run: cargo build --locked --profile velox -p larp
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP $env:VELOX_NAME
+          New-Item -ItemType Directory -Force (Join-Path $out 'bin') | Out-Null
+          Copy-Item target\velox\larp.exe (Join-Path $out 'bin')
+          Copy-Item -Recurse target\shader-replace (Join-Path $out 'bin\shader-replace')
+          Copy-Item packaging\user.env $out
+          Copy-Item README.md, LICENSE $out
+          (Get-FileHash (Join-Path $out 'bin\larp.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'larp.exe.sha256')
+          "VELOX_OUT=$out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.VELOX_NAME }}
+          path: ${{ env.VELOX_OUT }}
+          retention-days: 30
+          if-no-files-found: error

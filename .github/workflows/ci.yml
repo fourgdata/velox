@@ -1,12 +1,11 @@
 name: CI
 
+# Velox: full CI on pull requests and on demand only, to save Actions minutes
+# on pushes; the release build is velox-release.yml.
 on:
-  push:
-    branches: [main, amd-test, linux-test]
   pull_request:
-    branches: [main, amd-test, linux-test]
-  merge_group:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
