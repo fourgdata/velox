@@ -72,6 +72,14 @@ debug = "line-tables-only"
 # `larp-gpu`, and without this nothing is inlined over that line.
 lto = "thin"
 
+# Velox's shipped build (`cargo build --profile velox -p larp`): release plus
+# whole-program LTO and one codegen unit, so the per-draw path that runs from
+# `larp-hle` through `larp-gpu` is optimized as one unit. Slower to build.
+[profile.velox]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
