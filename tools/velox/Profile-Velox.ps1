@@ -1,11 +1,12 @@
 # Records where Velox's CPU time goes while the game runs, with the Tracy
 # profiler's command-line tools, and writes a per-zone CSV next to this script.
 #
-# Use it with the PROFILING build of Velox (artifact velox-tracy-*), whose
-# larp.exe carries Tracy zones. A normal build gathers nothing.
+# Use it with the PROFILING build of Velox (velox-tracy-*, Builds tab of
+# Velox.exe), whose engine carries Tracy zones. A normal build gathers nothing.
 #
-#   1. Start the game as usual (series-s.cmd) and load into the world.
-#   2. Run profile.cmd (beside this script) and keep playing as you normally
+#   1. Start the game from Velox.exe and load into the world.
+#   2. Run profile.cmd (beside this script, or Record a profile on the Builds
+#      tab) and keep playing as you normally
 #      would (drive through the city) until it says it is done.
 #   3. Send back the files it names.
 #
@@ -34,8 +35,8 @@ if (-not (Test-Path $capture) -or -not (Test-Path $csv)) {
     Remove-Item $zip
 }
 
-if (-not (Get-Process -Name larp -ErrorAction SilentlyContinue)) {
-    throw 'larp.exe is not running: start the game with series-s.cmd, load into the world, then run this again.'
+if (-not (Get-Process -Name velox-engine, larp -ErrorAction SilentlyContinue)) {
+    throw 'The game is not running: start it from Velox.exe, load into the world, then run this again.'
 }
 if ($Fine) { Write-Warning 'LARP_TRACY_FINE is read when the game starts: set it in user.env before starting the game.' }
 

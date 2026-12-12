@@ -50,7 +50,8 @@ jobs:
         run: |
           if [ -n "${RELEASE_TAG}" ]; then name="${RELEASE_TAG}"; else name="velox-$(git rev-parse --short=8 HEAD)"; fi
           if [ "${{ matrix.variant }}" = tracy ]; then name="${name/velox/velox-tracy}"; fi
-          echo "LARP_BUILD=$name" >> "$GITHUB_ENV"
+          # The engine's window title shows "Velox <this>".
+          echo "LARP_BUILD=${name#velox-}" >> "$GITHUB_ENV"
           echo "VELOX_NAME=$name" >> "$GITHUB_ENV"
 
       - name: Install the pinned Rust toolchain (rust-toolchain.toml)
@@ -61,20 +62,29 @@ jobs:
         with:
           key: velox-${{ matrix.variant }}
 
-      - name: Build larp.exe
+      - name: Build the engine
         run: cargo build --locked --profile ${{ matrix.profile }} -p larp ${{ matrix.features }}
+
+      - name: Build the launcher
+        if: matrix.variant == 'release'
+        run: cargo build --locked --profile velox -p velox
+
+      - name: Test the launcher
+        if: matrix.variant == 'release'
+        run: cargo test --locked -p velox
 
       - name: Package
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP $env:VELOX_NAME
           New-Item -ItemType Directory -Force (Join-Path $out 'bin'), (Join-Path $out 'tools') | Out-Null
-          Copy-Item "target\${{ matrix.profile }}\larp.exe" (Join-Path $out 'bin')
+          Copy-Item "target\${{ matrix.profile }}\larp.exe" (Join-Path $out 'bin\velox-engine.exe')
           Copy-Item -Recurse target\shader-replace (Join-Path $out 'bin\shader-replace')
-          Copy-Item packaging\user.env $out
+          if ('${{ matrix.variant }}' -eq 'release') { Copy-Item target\velox\velox.exe (Join-Path $out 'Velox.exe') }
           Copy-Item tools\velox\Profile-Velox.ps1, tools\velox\profile.cmd (Join-Path $out 'tools')
-          Copy-Item README.md, LICENSE $out
-          (Get-FileHash (Join-Path $out 'bin\larp.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'larp.exe.sha256')
+          Copy-Item packaging\README.txt $out
+          Copy-Item LICENSE (Join-Path $out 'LICENSE.txt')
+          (Get-FileHash (Join-Path $out 'bin\velox-engine.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'velox-engine.exe.sha256')
           "VELOX_OUT=$out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - uses: actions/upload-artifact@v4

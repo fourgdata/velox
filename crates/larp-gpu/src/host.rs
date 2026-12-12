@@ -3620,7 +3620,7 @@ fn create() -> windows::core::Result<Host> {
         if crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "Velox, a fork of LarpCity (github.com/larpcity/larp): larp build {}", build_name());
+        tracing::info!(build = build_name(), "Velox build {}", build_name());
         let native = !on_wine();
         // Under Wine, vkd3d-proton's dxil-spirv reads the translated code: one
         // return block, as DXC writes it (a loop with a returning exit plus

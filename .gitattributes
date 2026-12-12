@@ -8,4 +8,4 @@ linux/tests/*.sh text eol=lf
 linux/*.env text eol=lf
 docs/linux.md text eol=lf
 tools/velox/*.cmd text eol=crlf
-packaging/*.env text eol=crlf
+packaging/*.txt text eol=crlf

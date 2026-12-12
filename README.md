@@ -17,29 +17,34 @@ against that baseline with `tools/frame-report/frame_report.py`.
 
 ## What Velox changes
 
+- **Velox.exe, a launcher** (`apps/velox`): set up the PC (game folder,
+  high-performance GPU, NVIDIA shader heap, Defender exclusion), choose the
+  settings, start the game, see the last session's frame rate, and install
+  or switch builds from this repository's releases.
 - Tracks LarpCity `main`, which carries many performance fixes that are not in
   the v1.3.1 release.
 - Release builds use whole-program LTO, a single codegen unit and
   `x86-64-v3` (AVX2) code generation.
-- Ships defaults for 8 GB cards in `packaging/user.env` (automatic stream
-  budget instead of a fixed one).
-- The window title and log say `Velox` so a Velox run is never mistaken for an
-  official LarpCity build.
+- A profiling build and `tools/velox/profile.cmd` record where CPU time goes
+  on a player's PC (Tracy).
+- Everything a player sees says Velox: the launcher, the engine
+  (`bin\velox-engine.exe`), the window title and the package files. The code
+  keeps LarpCity's internal names (crates, `LARP_*` variables) so LarpCity's
+  changes can still be merged in.
 
-The program keeps LarpCity's file names (`larp.exe`, `LARP_*` variables, the
-`Larp\` folder layout), so it drops into an existing LarpCity folder.
+## Installing
 
-## Installing a build
-
-1. Copy your whole `Larp` folder to a new folder, for example `Velox`. Keep
-   the original as a fallback.
-2. From a Velox build (GitHub Actions, workflow **Velox release build**),
-   copy `larp.exe` and the `shader-replace` folder into the copy's `bin\`,
-   replacing the old ones.
-3. Copy `user.env` from the build next to `options.ini`.
-4. In `options.ini`, set `stream_budget = default`.
-5. Start `series-s.cmd`. The first start rebuilds the shader cache (it can
-   take 30 to 60 minutes). Let it finish once.
+1. Download the newest `velox-X.Y.Z.zip` from
+   [Releases](https://github.com/fourgdata/velox/releases).
+2. Unpack it into your Velox folder: an existing LarpCity folder (copy it
+   first and keep the original) or the folder of a LarpCity FULL package,
+   which carries the runtime files Velox does not ship (`bin\dlss`,
+   `bin\fsr`, `bin\D3D12`).
+3. Open `Velox.exe`. Your old `options.ini` and `user.env` settings are
+   brought over. The Builds tab moves the older package's scripts to `_old\`.
+4. On the Setup tab, set the high-performance GPU and the shader heap again
+   (both are tied to the engine's file name).
+5. Press PLAY. The first start compiles shaders (30 to 60 minutes).
 
 ## Building
 
