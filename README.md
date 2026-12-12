@@ -41,6 +41,17 @@ against that baseline with `tools/frame-report/frame_report.py`.
   waits for memory to be given back instead of retrying over a million times
   a second, and two new settings, **Crowd density** and **Traffic density**
   (F10 and the launcher), lower the processor's load where it is heaviest.
+- **Card memory:** render targets are placed in heaps of their own
+  (LarpCity's `LARP_COMMITTED_RT_PLACED_TEST`, on by default in Velox): on the
+  NVIDIA driver a committed render target takes three times its size of the
+  card's memory.
+- **Intel hybrid CPUs:** the game's threads stay on the P-cores, and storage
+  decompression moves to the E-cores so it no longer takes their time
+  (`LARP_BG_ECORES=0` turns it off). The game's command-list recording
+  threads run at its job threads' priority (LarpCity's
+  `LARP_OPT_RECORD_PRIORITY`, on by default in Velox), and its threads flush
+  denormal floats to zero, which spares the CPU's slow path for them
+  (`LARP_DENORMALS=keep` turns it off).
 - **A complete package:** each release carries the Direct3D 12 Agility SDK,
   NVIDIA DLSS (super resolution, ray reconstruction, frame generation) and the
   Visual C++ runtime, checked against pinned hashes when it is built.
@@ -81,10 +92,11 @@ cargo build --locked --release -p larp
 ## Credits and license
 
 Velox is based on LarpCity by its contributors, which is itself based on
-CNF's original `larp`. The `clzero` patch, the streamed-memory back-off and the
-crowd and traffic density settings are adapted from
-[VODKA](https://github.com/skuza-oss/vodka) by skuza and its contributors
-(GPL-3.0-or-later), after LarpCity pull requests #4648 and #3746. NVIDIA DLSS
+CNF's original `larp`. The `clzero` patch, the crowd and traffic density
+settings, the E-core placement of storage decompression and the denormal
+float mode are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
+skuza and its contributors (GPL-3.0-or-later), the first after LarpCity pull
+request #4648. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
 is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
 Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).
