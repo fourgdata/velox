@@ -4,6 +4,9 @@ Velox
 Velox runs your own copy of an Xbox Series game on Windows. It contains no
 game files: you need your own copy of the game.
 
+Made for NVIDIA GeForce RTX cards, and tuned for Intel CPUs first (AMD CPUs
+work too). AMD and Intel Arc graphics cards are not supported.
+
 START
 -----
 Open Velox.exe.
@@ -12,7 +15,8 @@ Open Velox.exe.
                 set the high-performance GPU (laptops) and the NVIDIA shader
                 heap (asks for administrator once).
   Settings tab  Frame rate cap, streaming budget, performance panel, render
-                scale, output resolution, CPU cores, HDR.
+                scale, output resolution, CPU cores, crowd and traffic
+                density (lower them if busy streets are slow), HDR.
   Play tab      PLAY. The first start after an update compiles shaders, which
                 takes 30 to 60 minutes. Let it finish once.
   Builds tab    Check for updates, and switch between the normal build and the
@@ -26,6 +30,10 @@ FILES
   velox.ini              its settings (written by the launcher)
   extra.env              optional: extra engine variables, NAME=value a line
   bin\velox-engine.exe   the engine
+  bin\D3D12\             Direct3D 12 Agility SDK (Microsoft)
+  bin\dlss\              NVIDIA DLSS, with its license
+  bin\*.dll              Visual C++ runtime (Microsoft)
+  controls.example.ini   key bindings: copy it to controls.ini to change them
   cache\                 compiled shaders (do not delete: rebuilding is slow)
   data\                  your SAVES and in-game settings (do not delete)
   logs\play.log          the last session's log

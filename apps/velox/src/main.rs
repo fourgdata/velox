@@ -8,7 +8,7 @@ mod launch;
 mod logs;
 mod setup;
 
-use config::{Console, Cores, Overlay, RESOLUTIONS, Settings};
+use config::{Console, Cores, DENSITIES, Overlay, RESOLUTIONS, Settings};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -346,7 +346,7 @@ impl App {
                     ui.radio_value(
                         &mut s.cores,
                         Cores::All,
-                        "All cores, efficiency cores too (try if the CPU limits the frame rate)",
+                        "All cores, efficiency cores too (slower on Intel CPUs with E-cores)",
                     );
                     ui.radio_value(
                         &mut s.cores,
@@ -355,6 +355,27 @@ impl App {
                     );
                 });
                 ui.end_row();
+
+                for (label, id, value) in [
+                    ("Crowd density", "crowd", &mut s.crowd),
+                    ("Traffic density", "traffic", &mut s.traffic),
+                ] {
+                    ui.label(label);
+                    ui.horizontal(|ui| {
+                        let shown = value
+                            .map_or_else(|| "Game setting (F10)".to_owned(), |n| format!("{n}%"));
+                        egui::ComboBox::from_id_salt(id)
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(value, None, "Game setting (F10)");
+                                for n in DENSITIES {
+                                    ui.selectable_value(value, Some(n), format!("{n}%"));
+                                }
+                            });
+                        ui.weak("Lower is easier on the CPU in busy streets");
+                    });
+                    ui.end_row();
+                }
 
                 ui.label("HDR output");
                 ui.checkbox(&mut s.hdr, "HDR10");
@@ -627,6 +648,9 @@ impl App {
     fn about_tab(&mut self, ui: &mut egui::Ui) {
         ui.heading(format!("Velox {VERSION}"));
         ui.label("Runs your own copy of an Xbox Series game on Windows.");
+        ui.label(
+            "Made for NVIDIA GeForce RTX cards, tuned for Intel CPUs first (AMD CPUs work too).",
+        );
         ui.add_space(8.0);
         ui.label("Velox is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or later. It comes with ABSOLUTELY NO WARRANTY.");
         ui.hyperlink_to(
