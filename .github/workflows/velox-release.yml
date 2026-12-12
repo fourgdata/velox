@@ -75,3 +75,26 @@ jobs:
           path: ${{ env.VELOX_OUT }}
           retention-days: 30
           if-no-files-found: error
+
+  # On a velox-* tag: one GitHub release with both builds as zips, which
+  # anyone can download without signing in (artifacts need a sign-in).
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd builds
+          for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
+          ls -la
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "Velox build from ${GITHUB_SHA::8}. ${GITHUB_REF_NAME}.zip is the build to play; ${GITHUB_REF_NAME/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
+            ./*.zip
