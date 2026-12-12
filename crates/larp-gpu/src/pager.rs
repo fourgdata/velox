@@ -89,7 +89,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 /// The pager's page and a small page's slot.
 pub const PAGE: usize = 64 << 10;
@@ -831,11 +831,31 @@ unsafe fn chunk(map: *mut u8, i: usize) -> *mut u64 {
 /// the map gets its memory (the destination of each written in the map,
 /// the map's base the first chunk's), or none does. True if they did.
 ///
+/// A thread refused [`REFUSAL_SPIN`] times in a row with nothing given back
+/// meanwhile waits, after the title's lock is let go, until something is
+/// given back or [`REFUSAL_WAIT`] passes ([`refused_again`]).
+///
 /// # Safety
 /// `map` is the title's resource map (`virtual_count` at +0,
 /// `physical_count` at +1, the base at +8, the chunks from +16), alive and
 /// the caller's for the call.
 pub unsafe fn alloc_map(map: *mut u8) -> bool {
+    // SAFETY: forwarded from the caller.
+    let handed_out = unsafe { alloc_map_held(map) };
+    if handed_out {
+        STREAK.with(|s| s.set((0, 0)));
+    } else {
+        refused_again();
+    }
+    handed_out
+}
+
+/// [`alloc_map`]'s work, the title's lock and the allocator's held for it
+/// and let go on return.
+///
+/// # Safety
+/// As [`alloc_map`].
+unsafe fn alloc_map_held(map: *mut u8) -> bool {
     let t = Locked::take();
     // SAFETY: the map's header and chunks, by the contract.
     let (virtuals, physicals) = unsafe { (usize::from(map.read()), usize::from(map.add(1).read())) };
@@ -927,6 +947,16 @@ fn slots_for(size: u64) -> u32 {
 /// # Safety
 /// As [`alloc_map`].
 pub unsafe fn free_map(map: *mut u8) {
+    // SAFETY: forwarded from the caller.
+    unsafe { free_map_held(map) };
+    given_back();
+}
+
+/// [`free_map`]'s work, the title's lock and the allocator's held for it.
+///
+/// # Safety
+/// As [`alloc_map`].
+unsafe fn free_map_held(map: *mut u8) {
     let t = Locked::take();
     // SAFETY: the map's header, by the contract.
     let (mut virtuals, physicals, kept) =
@@ -1072,6 +1102,75 @@ static COMMITTED: AtomicU64 = AtomicU64::new(0);
 
 fn add(i: usize, n: u64) {
     FRAME[i].fetch_add(n, Relaxed);
+}
+
+/// Refusals in a row a thread takes, with nothing given back meanwhile,
+/// before each further one waits ([`refused_again`]).
+const REFUSAL_SPIN: u32 = 16;
+/// The longest such a wait lasts.
+const REFUSAL_WAIT: std::time::Duration = std::time::Duration::from_millis(1);
+
+/// Releases of resource maps ([`free_map`]) since the start.
+static RELEASES: AtomicU64 = AtomicU64::new(0);
+/// Threads waiting in [`refused_again`].
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+/// What a waiting thread sleeps on; [`given_back`] wakes them.
+static RELEASED: (Mutex<()>, Condvar) = (Mutex::new(()), Condvar::new());
+/// Waits [`refused_again`] began (diagnostics).
+static WAITS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's refusals in a row: [`RELEASES`] at the first, and how
+    /// many. A hand-out, or a release since the first, starts it again.
+    static STREAK: std::cell::Cell<(u64, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// A map was given back: a waiting thread may now get one.
+fn given_back() {
+    RELEASES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if WAITING.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+        let _held = RELEASED.0.lock().unwrap_or_else(|e| e.into_inner());
+        RELEASED.1.notify_all();
+    }
+}
+
+/// A map was refused to this thread, with the title's lock let go. The
+/// title's streaming asks again at once, as its pager's refusals on the
+/// console were rare: held at its budget, it asked over a million times a
+/// second, each time taking the title's lock the threads that give memory
+/// back need, and keeping a processor busy. Past [`REFUSAL_SPIN`] refusals
+/// in a row with nothing given back, each refusal waits for a release, at
+/// most [`REFUSAL_WAIT`]. After `larpcity/larp#3746`, as VODKA
+/// (skuza-oss/vodka, GPL-3.0-or-later) has it.
+fn refused_again() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let now = RELEASES.load(SeqCst);
+    let wait = STREAK.with(|s| {
+        let (at, n) = s.get();
+        if n == 0 || at != now {
+            s.set((now, 1));
+            false
+        } else {
+            let n = n.saturating_add(1);
+            s.set((at, n));
+            n > REFUSAL_SPIN
+        }
+    });
+    if !wait {
+        return;
+    }
+    let held = RELEASED.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Counted before the release count is read again: a release after that
+    // read sees the waiter and wakes it.
+    WAITING.fetch_add(1, SeqCst);
+    if RELEASES.load(SeqCst) == now {
+        WAITS.fetch_add(1, Relaxed);
+        let _ = RELEASED
+            .1
+            .wait_timeout_while(held, REFUSAL_WAIT, |_| RELEASES.load(SeqCst) == now)
+            .unwrap_or_else(|e| e.into_inner());
+    }
+    WAITING.fetch_sub(1, SeqCst);
 }
 
 /// A hand-out of `bytes` refused for the reason `i` ([`REFUSED_BUDGET`] or
@@ -1395,6 +1494,13 @@ pub(crate) fn line(frames: f64) {
         let from = BUDGET_FROM.load(Relaxed);
         let words = budget_from(from);
         tracing::info!("{}", refusals_line(r, since, used, budget, words));
+        let waits = WAITS.swap(0, Relaxed);
+        if waits != 0 {
+            tracing::info!(
+                "streamed memory: {waits} waits of up to {} ms by threads refused {REFUSAL_SPIN} times in a row",
+                REFUSAL_WAIT.as_millis()
+            );
+        }
         if starved_by_asked_budget(r, from) && !STARVED_SAID.swap(true, Relaxed) {
             tracing::warn!("{}", starved_line(r, since, budget));
         }
@@ -1469,6 +1575,44 @@ pub(crate) fn line(frames: f64) {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_thread_waits_only_past_its_refusals_in_a_row() {
+        // A thread of its own: the streak is the thread's.
+        std::thread::spawn(|| {
+            for n in 1..=REFUSAL_SPIN {
+                refused_again();
+                assert_eq!(STREAK.with(|s| s.get()).1, n);
+            }
+            // Past the spin: a wait, which a release ends at once or the
+            // time limit ends.
+            let started = Instant::now();
+            refused_again();
+            assert!(started.elapsed() < Duration::from_secs(1));
+            // A release since the first starts the count again.
+            given_back();
+            refused_again();
+            assert_eq!(STREAK.with(|s| s.get()), (RELEASES.load(Relaxed), 1));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_release_wakes_a_waiting_thread() {
+        let waiter = std::thread::spawn(|| {
+            for _ in 0..REFUSAL_SPIN {
+                refused_again();
+            }
+            let started = Instant::now();
+            refused_again();
+            started.elapsed()
+        });
+        // Whether it is woken or times out, it never waits long.
+        std::thread::sleep(Duration::from_micros(200));
+        given_back();
+        assert!(waiter.join().unwrap() < Duration::from_millis(500));
+    }
 
     #[test]
     fn auto_stream_budget_only_lowers_small_cards_without_an_asked_budget() {
