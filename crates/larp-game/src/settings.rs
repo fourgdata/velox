@@ -89,6 +89,12 @@ pub enum Target {
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
     OutputSize { width_at: usize, height_at: usize },
+    /// How many people the title spawns, as a part of its own number
+    /// (`larp_hle::population`): 0 to 1.5.
+    CrowdDensity,
+    /// How many vehicles, on the road and parked, the title spawns, as a
+    /// part of its own number (`larp_hle::population`): 0 to 1.5.
+    TrafficDensity,
 }
 
 impl Target {
@@ -118,6 +124,7 @@ impl Target {
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::Fov(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
+            Target::CrowdDensity | Target::TrafficDensity => Some("100%"),
         }
     }
 
@@ -147,7 +154,9 @@ impl Target {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::Fov(_)
-            | Target::Language => false,
+            | Target::Language
+            | Target::CrowdDensity
+            | Target::TrafficDensity => false,
         }
     }
 }
@@ -239,6 +248,20 @@ const fn c(text: &'static str, value: f64) -> Choice {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+/// The parts of the title's own number of people or vehicles offered.
+const DENSITY: &[Choice] = &[
+    c("0%", 0.0),
+    c("10%", 0.10),
+    c("25%", 0.25),
+    c("40%", 0.40),
+    c("50%", 0.50),
+    c("65%", 0.65),
+    c("75%", 0.75),
+    c("85%", 0.85),
+    c("100%", 1.0),
+    c("125%", 1.25),
+    c("150%", 1.50),
+];
 /// The title's quality levels offered in the file and menu. Its enum table
 /// (`0x146D70D18`) also has `Custom` (4) and `Special` (5), kept in
 /// [`QUALITY_EXTRA`] so they are named when read from the title without
@@ -672,6 +695,26 @@ pub const SETTINGS: &[Setting] = &[
         choices: SWITCH,
         when: When::Start("the hook is placed once, before the title starts"),
         env: Some("LARP_WEATHER_FIX"),
+    },
+    Setting {
+        key: "crowd_density",
+        page: Page::Picture,
+        label: "Crowd density",
+        about: "How many people the game spawns, from none to half again its own number. Fewer people is less work for the processor in busy streets. Applies at once to new spawns. Game build 1.0.2.1 only.",
+        target: Target::CrowdDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("LARP_CROWD_DENSITY"),
+    },
+    Setting {
+        key: "traffic_density",
+        page: Page::Picture,
+        label: "Traffic density",
+        about: "How many cars the game spawns, on the road and parked, from none to half again its own number. Fewer cars is less work for the processor. Applies at once to new spawns. Game build 1.0.2.1 only.",
+        target: Target::TrafficDensity,
+        choices: DENSITY,
+        when: When::Now,
+        env: Some("LARP_TRAFFIC_DENSITY"),
     },
     Setting {
         key: "scaling_mode",

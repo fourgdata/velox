@@ -8,6 +8,17 @@ release. Bugs found in Velox should not be reported to LarpCity.
 **This repository contains no game files, code or assets.** You need your own
 copy of the game.
 
+## Requirements
+
+- **An NVIDIA GeForce RTX card.** Velox is built and tuned for NVIDIA only
+  (DLSS, Reflex, the NVIDIA shader heap). For AMD or Intel Arc cards, use
+  LarpCity, which supports them.
+- **An Intel CPU first, AMD second.** The game was made for the console's AMD
+  processor; Velox turns its AMD-only instructions into native code for Intel
+  CPUs and keeps the game on Intel's performance cores. AMD Ryzen CPUs work
+  too. The CPU needs AVX2 (x86-64-v3).
+- Windows 10 or 11, 64-bit.
+
 ## Goal
 
 Raise the in-world frame rate on 8 GB laptop GPUs (the reference machine is an
@@ -23,6 +34,16 @@ against that baseline with `tools/frame-report/frame_report.py`.
   or switch builds from this repository's releases.
 - Tracks LarpCity `main`, which carries many performance fixes that are not in
   the v1.3.1 release.
+- **Intel CPUs:** the game's `clzero` memory-clearing loops (an AMD-only
+  instruction, which faulted on every run on Intel) become native code when
+  the game loads.
+- **Busy streets:** a game thread refused streamed memory 16 times in a row
+  waits for memory to be given back instead of retrying over a million times
+  a second, and two new settings, **Crowd density** and **Traffic density**
+  (F10 and the launcher), lower the processor's load where it is heaviest.
+- **A complete package:** each release carries the Direct3D 12 Agility SDK,
+  NVIDIA DLSS (super resolution, ray reconstruction, frame generation) and the
+  Visual C++ runtime, checked against pinned hashes when it is built.
 - Release builds use whole-program LTO, a single codegen unit and
   `x86-64-v3` (AVX2) code generation.
 - A profiling build and `tools/velox/profile.cmd` record where CPU time goes
@@ -36,14 +57,14 @@ against that baseline with `tools/frame-report/frame_report.py`.
 
 1. Download the newest `velox-X.Y.Z.zip` from
    [Releases](https://github.com/fourgdata/velox/releases).
-2. Unpack it into your Velox folder: an existing LarpCity folder (copy it
-   first and keep the original) or the folder of a LarpCity FULL package,
-   which carries the runtime files Velox does not ship (`bin\dlss`,
-   `bin\fsr`, `bin\D3D12`).
-3. Open `Velox.exe`. Your old `options.ini` and `user.env` settings are
-   brought over. The Builds tab moves the older package's scripts to `_old\`.
-4. On the Setup tab, set the high-performance GPU and the shader heap again
-   (both are tied to the engine's file name).
+2. Unpack it into a new, empty folder (or over an existing Velox folder). It
+   runs on its own: no LarpCity files are needed.
+3. Open `Velox.exe`. On the Setup tab, choose the game folder, set the
+   high-performance GPU and the NVIDIA shader heap.
+4. Coming from a LarpCity folder instead? Unpack over a copy of it: your
+   `options.ini` and `user.env` settings are brought over, and the Builds tab
+   moves the older package's scripts to `_old\`. Set the high-performance GPU
+   and the shader heap again (both are tied to the engine's file name).
 5. Press PLAY. The first start compiles shaders (30 to 60 minutes).
 
 ## Building
@@ -60,7 +81,12 @@ cargo build --locked --release -p larp
 ## Credits and license
 
 Velox is based on LarpCity by its contributors, which is itself based on
-CNF's original `larp`. All of LarpCity's documentation is kept in `docs/`,
+CNF's original `larp`. The `clzero` patch, the streamed-memory back-off and the
+crowd and traffic density settings are adapted from
+[VODKA](https://github.com/skuza-oss/vodka) by skuza and its contributors
+(GPL-3.0-or-later), after LarpCity pull requests #4648 and #3746. NVIDIA DLSS
+is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
+Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).
 
 Velox is licensed under the GNU General Public License v3.0 or later, the same

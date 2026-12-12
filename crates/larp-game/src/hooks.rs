@@ -1373,6 +1373,7 @@ pub struct Hooks {
     pub audio_mix_unlock: Option<AudioMixUnlock>,
     pub spatial_audio_init: Option<SpatialAudioInit>,
     pub first_person: Option<FirstPerson>,
+    pub population: Option<Population>,
     /// Offsets in the image of `mov r8d, 10h` (`41 B8 10 00 00 00`), the
     /// alignment each function that uploads a constant buffer passes to
     /// the transient pool's allocator for it: the deferred uploads
@@ -2151,7 +2152,59 @@ const HOOKS: &[Hooks] = &[Hooks {
             director_override_at: 0xE9,
         },
     }),
+    // From VODKA (skuza-oss/vodka, GPL-3.0-or-later), for this build.
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rip+disp32]: a leaf returning the multiplier.
+        ped_density: Function {
+            rva: 0x4ED_4F00,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32].
+        ped_scenario_density: Function {
+            rva: 0xE_9F40,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32].
+        vehicle_density: Function {
+            rva: 0x513_F300,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32].
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
 }];
+
+/// The title's population density getters (`larp_hle::population`): each
+/// returns a multiplier in `xmm0`, which a detour scales on return, so the
+/// crowd and traffic density settings change how many people and vehicles
+/// the title spawns, live. Fewer of them is less simulation and fewer draws
+/// for the processor. From VODKA (skuza-oss/vodka, GPL-3.0-or-later).
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    /// `CPedPopulation`'s desired active ped count fraction (0 to 1).
+    pub ped_desired_scale: Function,
+    /// `CPedPopulation`'s ambient and zone ped density multiplier (a leaf).
+    pub ped_density: Function,
+    /// `CPedPopulation`'s scenario cluster ped density multiplier (a leaf).
+    pub ped_scenario_density: Function,
+    /// `CVehiclePopulation`'s road vehicle density multiplier (a leaf).
+    pub vehicle_density: Function,
+    /// `CVehiclePopulation`'s parked vehicle density multiplier (a leaf).
+    pub vehicle_parked_density: Function,
+}
 
 /// Byte offsets of fields inside the title's view-state object.
 #[derive(Debug, Clone, Copy)]

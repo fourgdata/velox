@@ -147,7 +147,23 @@ pub fn install(root: &Path, build: &Build) -> Result<Installed, String> {
     if tools.is_dir() {
         copy_dir(&tools, &root.join("tools")).map_err(|e| format!("copying tools: {e}"))?;
     }
-    for doc in ["README.txt", "LICENSE.txt"] {
+    // The runtimes the package carries (Direct3D 12 Agility SDK, DLSS).
+    for dir in ["D3D12", "dlss"] {
+        let from = build.dir.join("bin").join(dir);
+        if from.is_dir() {
+            copy_dir(&from, &bin.join(dir))
+                .map_err(|e| format!("copying bin\\{dir}: {e} (is the game still running?)"))?;
+        }
+    }
+    // The Visual C++ runtime beside the engine.
+    for dll in ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
+        let from = build.dir.join("bin").join(dll);
+        if from.is_file() {
+            fs::copy(&from, bin.join(dll))
+                .map_err(|e| format!("copying {dll}: {e} (is the game still running?)"))?;
+        }
+    }
+    for doc in ["README.txt", "LICENSE.txt", "controls.example.ini"] {
         let from = build.dir.join(doc);
         if from.is_file() {
             let _ = fs::copy(&from, root.join(doc));
@@ -281,7 +297,7 @@ pub fn download(
 
 /// Files of the package Velox started from, which the launcher replaces.
 /// Paths are relative to the Velox folder.
-const OLDER_FILES: [&str; 18] = [
+const OLDER_FILES: [&str; 17] = [
     "series-s.cmd",
     "series-x.cmd",
     "configure.cmd",
@@ -292,7 +308,6 @@ const OLDER_FILES: [&str; 18] = [
     "FRAME-GENERATION.md",
     "user.example.env",
     "user.example.ps1",
-    "controls.example.ini",
     "2b-Optional-Defender-Exclusion-RunAsAdmin.bat",
     "options.ini",
     "user.env",

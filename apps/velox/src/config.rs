@@ -49,6 +49,12 @@ pub struct Settings {
     pub resolution: Option<String>,
     pub cores: Cores,
     pub hdr: bool,
+    /// `None`: the game's own setting (F10). Else the people the game
+    /// spawns, in percent of its own number (0 to 150).
+    pub crowd: Option<u32>,
+    /// `None`: the game's own setting (F10). Else the cars the game spawns,
+    /// in percent of its own number (0 to 150).
+    pub traffic: Option<u32>,
 }
 
 impl Default for Settings {
@@ -63,8 +69,27 @@ impl Default for Settings {
             resolution: None,
             cores: Cores::Performance,
             hdr: false,
+            crowd: None,
+            traffic: None,
         }
     }
+}
+
+/// Crowd and traffic densities the launcher offers, in percent.
+pub const DENSITIES: [u32; 8] = [100, 85, 75, 65, 50, 40, 25, 10];
+
+/// A density in percent from `game`, `75`, `75%` or `0.75`; `None` for the
+/// game's own setting or anything else.
+fn density_of(v: &str) -> Option<u32> {
+    let v = v.trim().trim_end_matches('%').trim();
+    if v.eq_ignore_ascii_case("game") || v.is_empty() {
+        return None;
+    }
+    let n: f64 = v.parse().ok()?;
+    let percent = if v.contains('.') { n * 100.0 } else { n };
+    (0.0..=150.0)
+        .contains(&percent)
+        .then(|| percent.round() as u32)
 }
 
 /// Output sizes the engine accepts, with what the launcher shows for them.
@@ -197,6 +222,8 @@ fn apply(s: &mut Settings, key: &str, v: &str) {
             }
         }
         "hdr" | "larp_hdr" => s.hdr = on(v),
+        "crowd_density" | "larp_crowd_density" => s.crowd = density_of(v),
+        "traffic_density" | "larp_traffic_density" => s.traffic = density_of(v),
         _ => {}
     }
 }
@@ -275,6 +302,16 @@ pub fn render(s: &Settings) -> String {
             }
         ),
         format!("hdr = {}", u8::from(s.hdr)),
+        format!(
+            "crowd_density = {}",
+            s.crowd
+                .map_or_else(|| "game".to_owned(), |n| format!("{n}%"))
+        ),
+        format!(
+            "traffic_density = {}",
+            s.traffic
+                .map_or_else(|| "game".to_owned(), |n| format!("{n}%"))
+        ),
     ];
     lines.join("\r\n") + "\r\n"
 }
@@ -310,6 +347,14 @@ pub fn engine_env(s: &Settings) -> Vec<(&'static str, Option<String>)> {
             },
         ),
         ("LARP_HDR", s.hdr.then(|| "1".to_owned())),
+        (
+            "LARP_CROWD_DENSITY",
+            s.crowd.map(|n| format!("{:.2}", f64::from(n) / 100.0)),
+        ),
+        (
+            "LARP_TRAFFIC_DENSITY",
+            s.traffic.map(|n| format!("{:.2}", f64::from(n) / 100.0)),
+        ),
     ]
 }
 
@@ -347,6 +392,8 @@ mod tests {
             resolution: Some("936p".into()),
             cores: Cores::All,
             hdr: true,
+            crowd: Some(65),
+            traffic: Some(50),
         };
         let mut back = Settings::default();
         for (k, v) in ini_pairs(&render(&s)) {
@@ -385,6 +432,27 @@ mod tests {
         });
         assert_eq!(env[0], ("LARP_FRAME_RATE", Some("60".to_owned())));
         assert!(env[1..].iter().all(|(_, v)| v.is_none()));
+    }
+
+    #[test]
+    fn densities_read_as_percent_and_go_to_the_engine_as_parts() {
+        assert_eq!(density_of("game"), None);
+        assert_eq!(density_of("75%"), Some(75));
+        assert_eq!(density_of("75"), Some(75));
+        assert_eq!(density_of("0.5"), Some(50));
+        assert_eq!(density_of("200"), None);
+        let env = engine_env(&Settings {
+            crowd: Some(65),
+            traffic: Some(100),
+            ..Settings::default()
+        });
+        let get = |n: &str| {
+            env.iter()
+                .find(|(k, _)| *k == n)
+                .and_then(|(_, v)| v.clone())
+        };
+        assert_eq!(get("LARP_CROWD_DENSITY").as_deref(), Some("0.65"));
+        assert_eq!(get("LARP_TRAFFIC_DENSITY").as_deref(), Some("1.00"));
     }
 
     #[test]

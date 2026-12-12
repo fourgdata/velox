@@ -31,8 +31,14 @@
 //!
 //! `insertq` with immediates is not emulated past its first execution at a
 //! site: it becomes a call to native code ([`insertq_thunk`]).
+//!
+//! The zeroing loops themselves become calls to native code when the image
+//! is mapped ([`zero_loops`]), so they raise no exception at all.
 
 mod insertq_thunk;
+mod zero_loops;
+#[cfg(windows)]
+pub(crate) use zero_loops::patch_clzero_loops;
 
 use iced_x86::{Code, Decoder, DecoderError, DecoderOptions, OpKind, Register};
 #[cfg(windows)]
