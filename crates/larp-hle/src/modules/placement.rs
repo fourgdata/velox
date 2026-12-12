@@ -56,6 +56,13 @@
 //!   traces.) A host that cannot give each console processor
 //!   a core of its own gets no placement.
 //! - `free`: nothing is bound and no mask is passed on.
+//!
+//! Velox: in `fast` and `ccd`, on a hybrid CPU (at least four efficiency
+//! processors beside four of the fastest class), storage decompression
+//! workers run on the efficiency cores ([`bind_background`];
+//! `LARP_BG_ECORES=0` turns it off). Title threads flush denormal floats to
+//! zero ([`title_float_mode`]; `LARP_DENORMALS=keep` turns it off). Both
+//! adapted from VODKA (skuza-oss/vodka, GPL-3.0).
 #![allow(non_snake_case)]
 // Title code calls this through its import table, passing pointers the real
 // API would trust.
@@ -217,8 +224,9 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64
 /// the fastest class, those under the largest third-level cache where cache
 /// sizes differ (or, with `LARP_CORES=ccd`, one sufficiently large domain
 /// when equal-sized L3 caches span multiple CCDs); otherwise all of that class. `None` where the host
-/// does not describe its cores or has several processor groups.
-fn better() -> Option<u64> {
+/// does not describe its cores or has several processor groups. With it,
+/// the mask of every core of the fastest class (for [`spare_cores`]).
+fn better() -> Option<(u64, u64)> {
     /// A cache's entry: its level at 8, its size at 12, its processors'
     /// mask at 40 and their group at 48.
     const ENTRY: usize = 56;
@@ -234,7 +242,7 @@ fn better() -> Option<u64> {
         .filter(|cache| cache.1 & fast != 0)
         .collect();
     let under = largest_cache_mask(&caches, fast, mode() == Mode::Ccd);
-    Some(if under & fast != 0 { under & fast } else { fast })
+    Some((if under & fast != 0 { under & fast } else { fast }, fast))
 }
 
 /// What `LARP_CORES` asks for (the module's text).
@@ -298,7 +306,7 @@ fn chosen() -> Option<usize> {
         tracing::warn!("thread placement: the host would not say the process's processors; nothing is bound");
         return None;
     }
-    let Some(better) = better() else {
+    let Some((better, fast)) = better() else {
         tracing::info!("thread placement: the host does not describe its cores in one group; nothing is bound");
         return None;
     };
@@ -311,6 +319,7 @@ fn chosen() -> Option<usize> {
         );
         return None;
     }
+    BACKGROUND.store(spare_cores(allowed as u64, fast), Relaxed);
     tracing::info!(
         bound = listed(wanted),
         free = listed(allowed as u64),
@@ -318,7 +327,62 @@ fn chosen() -> Option<usize> {
          as each starts; every other thread (pipeline compiles, the layer's writers, storage and XMA, the host \
          libraries' threads) runs on all of the process's processors"
     );
+    if let Some(background) = background_mask() {
+        tracing::info!(
+            background = listed(background as u64),
+            "thread placement: storage decompression runs on the efficiency cores, off the cores the title's \
+             threads are bound to (LARP_BG_ECORES=0 turns it off)"
+        );
+    }
     Some(wanted as usize)
+}
+
+/// The processors of a hybrid CPU's slower cores, when there are at least
+/// four of them beside at least four of the fastest class ([`chosen`]): where
+/// background work goes ([`bind_background`]). Zero otherwise.
+static BACKGROUND: AtomicU64 = AtomicU64::new(0);
+
+/// The processors in `allowed` that are not of the fastest class `fast`,
+/// when there are at least four of each; otherwise none.
+fn spare_cores(allowed: u64, fast: u64) -> u64 {
+    let slow = allowed & !fast;
+    if slow.count_ones() >= 4 && (allowed & fast).count_ones() >= 4 { slow } else { 0 }
+}
+
+/// [`BACKGROUND`], unless `LARP_BG_ECORES` is off (on by default) or there
+/// are no such processors.
+fn background_mask() -> Option<usize> {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| larp_core::switch::asked("LARP_BG_ECORES").unwrap_or(true)) {
+        return None;
+    }
+    let mask = BACKGROUND.load(Relaxed);
+    (mask != 0).then_some(mask as usize)
+}
+
+/// Moves the calling background thread (a storage decompression worker)
+/// onto the efficiency cores (`true`), so that it does not take the cores
+/// the title's threads are bound to, or back to the processors it had
+/// (`false`). Nothing on a CPU without such cores. Pipeline compile workers
+/// stay on every core: in play the title waits for the pipeline they make.
+/// Adapted from VODKA (skuza-oss/vodka, GPL-3.0).
+pub(crate) fn bind_background(on_slow_cores: bool) {
+    let Some(mask) = background_mask() else { return };
+    thread_local! {
+        /// The thread's mask before it was moved; zero while it is not.
+        static BEFORE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let before = BEFORE.get();
+    if on_slow_cores == (before != 0) {
+        return;
+    }
+    let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
+    let old = set(current_thread(), if on_slow_cores { mask } else { before });
+    if old == 0 {
+        tracing::debug!("thread placement: the host refused to move a background thread");
+        return;
+    }
+    BEFORE.set(if on_slow_cores { old } else { 0 });
 }
 
 /// Whose a bound thread is.
@@ -353,9 +417,66 @@ fn current_thread() -> *mut c_void {
 }
 
 /// Binds the calling thread, one that runs title code, where the title's
-/// threads run (the module's text). Called first by such a thread.
+/// threads run (the module's text), and sets its floating point mode
+/// ([`title_float_mode`]). Called first by such a thread.
 pub fn title_thread() {
+    title_float_mode();
     bind(current_thread(), Side::Title);
+}
+
+/// MXCSR's flush-to-zero (results) and denormals-are-zero (inputs) bits.
+#[cfg(target_arch = "x86_64")]
+const FTZ_DAZ: u32 = 0x8000 | 0x0040;
+
+/// Whether title threads get [`FTZ_DAZ`]: on unless `LARP_DENORMALS=keep`.
+fn flush_denormals() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let keep = std::env::var("LARP_DENORMALS").is_ok_and(|v| v.trim().eq_ignore_ascii_case("keep"));
+        tracing::info!(
+            flush = !keep,
+            "title threads: denormal floats flushed to zero, which spares the CPU's slow path for them \
+             (LARP_DENORMALS=keep turns it off)"
+        );
+        !keep
+    })
+}
+
+/// Sets flush-to-zero and denormals-are-zero on the calling thread, a title
+/// thread, unless [`flush_denormals`] says not to: arithmetic on denormal
+/// floats (the mixer's and the XMA decoder's decaying values among them)
+/// otherwise takes the CPU's slow path. Adapted from VODKA (GPL-3.0).
+fn title_float_mode() {
+    if !flush_denormals() {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut csr = 0u32;
+        // SAFETY: reads and writes this thread's SSE control word; only the
+        // two denormal bits change.
+        unsafe {
+            std::arch::asm!("stmxcsr [{}]", in(reg) &raw mut csr, options(nostack));
+            csr |= FTZ_DAZ;
+            std::arch::asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack));
+        }
+    }
+}
+
+/// A title thread's start routine and its parameter, for [`title_start`].
+struct Start {
+    start: extern "system" fn(*mut c_void) -> u32,
+    parameter: *mut c_void,
+}
+
+/// Where a title image's new thread starts: its floating point mode first
+/// ([`title_float_mode`]), then the title's own start routine.
+extern "system" fn title_start(start: *mut c_void) -> u32 {
+    // SAFETY: made by `CreateThread` with `Box::into_raw`, for this thread
+    // alone.
+    let Start { start, parameter } = *unsafe { Box::from_raw(start.cast::<Start>()) };
+    title_float_mode();
+    start(parameter)
 }
 
 /// [`title_thread`] for a thread of the layer's that does a frame's work
@@ -415,12 +536,31 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
+    // The title's start routine behind [`title_start`], which sets the
+    // thread's floating point mode first.
+    let (start, parameter, wrapped) = if !start.is_null() && flush_denormals() {
+        // SAFETY: the title passes a thread start routine of this signature.
+        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
+        let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
+        (title_start as *const c_void, wrapped.cast::<c_void>(), Some(wrapped))
+    } else {
+        (start, parameter, None)
+    };
+    let given_back = |thread: *mut c_void| {
+        if thread.is_null()
+            && let Some(wrapped) = wrapped
+        {
+            // SAFETY: no thread was created to take it.
+            drop(unsafe { Box::from_raw(wrapped) });
+        }
+        thread
+    };
     if bound_to().is_none() {
-        return create(attributes, stack, start, parameter, flags, id);
+        return given_back(create(attributes, stack, start, parameter, flags, id));
     }
     let thread = create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id);
     if thread.is_null() {
-        return thread;
+        return given_back(thread);
     }
     bind(thread, Side::Title);
     if !resume_created_thread(
@@ -586,7 +726,7 @@ pub(crate) fn module() -> HleModule {
 mod tests {
     use super::{
         CONSOLE_PROCESSORS, CREATE_SUSPENDED, Mode, largest_cache_mask, parse_mode,
-        resume_created_thread,
+        resume_created_thread, spare_cores,
     };
     use std::ffi::c_void;
     use std::ffi::OsStr;
@@ -715,6 +855,21 @@ mod tests {
         let first = 0xffff;
         let fastest = 0x00ff;
         assert_eq!(largest_cache_mask(&[(96, first)], fastest, false), fastest);
+    }
+
+    #[test]
+    fn spare_cores_are_a_hybrid_cpus_slower_ones() {
+        // i7-14700HX: 8 P-cores (processors 0-15), 12 E-cores (16-27).
+        let all = (1u64 << 28) - 1;
+        let fast = 0xFFFF;
+        assert_eq!(spare_cores(all, fast), all & !fast);
+        // Fewer than four of either: none.
+        assert_eq!(spare_cores(0x7FFFF, fast), 0);
+        assert_eq!(spare_cores(0xF0007, 0x7), 0);
+        // All alike: none.
+        assert_eq!(spare_cores(0xFFFF, 0xFFFF), 0);
+        // Only what the process may use.
+        assert_eq!(spare_cores(0x0F_FFFF, fast), 0x0F_0000);
     }
 
     #[test]
