@@ -8,8 +8,16 @@ name: Velox release build
 #            tools/velox/profile.cmd. Slower; not for playing.
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release tag to publish both builds under (as velox-0.1.0); empty for artifacts only'
+        required: false
+        default: ''
   push:
     tags: ['velox-*']
+
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release }}
 
 permissions:
   contents: read
@@ -40,7 +48,7 @@ jobs:
       - name: Name the build
         shell: bash
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then name="${GITHUB_REF_NAME}"; else name="velox-$(git rev-parse --short=8 HEAD)"; fi
+          if [ -n "${RELEASE_TAG}" ]; then name="${RELEASE_TAG}"; else name="velox-$(git rev-parse --short=8 HEAD)"; fi
           if [ "${{ matrix.variant }}" = tracy ]; then name="${name/velox/velox-tracy}"; fi
           echo "LARP_BUILD=$name" >> "$GITHUB_ENV"
           echo "VELOX_NAME=$name" >> "$GITHUB_ENV"
@@ -76,11 +84,12 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # On a velox-* tag: one GitHub release with both builds as zips, which
-  # anyone can download without signing in (artifacts need a sign-in).
+  # With a release tag (a pushed velox-* tag, or the `release` input): one
+  # GitHub release with both builds as zips, which anyone can download
+  # without signing in (artifacts need a sign-in).
   release:
     needs: build
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || inputs.release != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,6 +104,6 @@ jobs:
           cd builds
           for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
           ls -la
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "Velox build from ${GITHUB_SHA::8}. ${GITHUB_REF_NAME}.zip is the build to play; ${GITHUB_REF_NAME/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+            --notes "Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play; ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
             ./*.zip
