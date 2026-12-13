@@ -179,6 +179,10 @@ jobs:
           ls -la
           draft=""
           if [ "${{ inputs.draft }}" = "true" ]; then draft="--draft --prerelease"; fi
+          # A draft of the same tag (an earlier test build) gives way to this one.
+          if [ "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" $draft \
             --notes "Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play; ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
             ./*.zip
