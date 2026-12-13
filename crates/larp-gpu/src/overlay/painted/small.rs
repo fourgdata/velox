@@ -3,7 +3,7 @@
 
 use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas};
-use super::paint::{O_CYAN, O_LABEL, O_WHITE, Snapshot};
+use super::paint::{O_LABEL, O_RED, O_WHITE, Snapshot};
 
 /// The reference's height: layouts are drawn for a screen of this many pixels and scaled to the
 /// screen's own.
@@ -19,12 +19,12 @@ pub(super) fn scale(height: u32) -> f32 {
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     let k = scale(height) * panels::scale();
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
-        (format!("{:.0}", s.fps), 600, O_WHITE),
+        (format!("{:.0}", s.fps), 600, O_RED),
         ("FPS".into(), 400, O_LABEL),
     ];
     if s.generation.0 > 1 {
         parts.push(("FG".into(), 400, O_LABEL));
-        parts.push((format!("{:.0}", s.screen_fps), 600, O_CYAN));
+        parts.push((format!("{:.0}", s.screen_fps), 600, O_RED));
     }
     if panels::shows(Part::SmallDetail) {
         parts.push((format!("{:.1}", s.frame_ms), 600, O_WHITE));

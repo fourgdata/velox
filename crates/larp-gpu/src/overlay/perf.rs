@@ -439,9 +439,6 @@ mod sampler {
         }
     }
 
-    /// The rate frame generation presents at, in the head.
-    const GENERATED: [u8; 3] = [132, 204, 148];
-
     /// The free space of the layer's heaps, what is under [`ROW_LEAST`]
     /// together, and the card's memory no pool names.
     const FREE: [u8; 3] = [112, 132, 162];
@@ -580,11 +577,11 @@ mod sampler {
             if n > 0 {
                 let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
                 let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
+                head.push(span(0, rate, Tone::Rgb(crate::overlay::RATE_RED)));
                 if let Some(shown) = shown {
                     let shown = format!("({shown:.0})");
                     let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(GENERATED)));
+                    head.push(span(after, shown, Tone::Rgb(crate::overlay::RATE_RED)));
                     after += width + 1;
                 }
                 head.push(span(after, "fps", Tone::Dim));

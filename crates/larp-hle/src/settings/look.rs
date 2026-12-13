@@ -1,6 +1,8 @@
-//! The settings menu's new look, as Darner's F1 menu draws it: the whole
-//! picture in a plum gradient, the tabs along the top, the rows of the tab
-//! on the left and what the row picked does on the right. The rows, their
+//! The settings menu's new look, Velox's own: the whole picture in dark
+//! carbon with a red glow at the top left, flat tabs along the top (the one
+//! shown filled red), the rows of the tab on the left (the one picked on a
+//! red band with a red bar at its edge, section names in red) and what the
+//! row picked does on the right, all in Segoe UI. The rows, their
 //! values and what changing them does are the menu's (`super::menu`); this
 //! file says which tab and section a row is in and how it all looks.
 //!
@@ -565,7 +567,7 @@ fn upper(text: &str, chinese: bool) -> String {
     if chinese { text.to_owned() } else { text.to_uppercase() }
 }
 
-/// The sizes of the new look's text: kept value, message key, scale (as Darner's).
+/// The sizes of the new look's text: kept value, message key, scale.
 const TEXTS: [(&str, &str, f32); 4] =
     [("small", "look.text.small", 1.0), ("medium", "look.text.medium", 1.12), ("large", "look.text.large", 1.25), ("xlarge", "look.text.xlarge", 1.4)];
 
@@ -1041,20 +1043,28 @@ pub(super) fn show(s: &mut State) -> bool {
 
 type Rgb = (u8, u8, u8);
 
-const PLUM_TL: Rgb = (0x5A, 0x2E, 0x63);
-const PLUM_BL: Rgb = (0x45, 0x24, 0x56);
-const PLUM_TR: Rgb = (0x92, 0x4D, 0x8A);
-const PLUM_BR: Rgb = (0x5B, 0x25, 0x65);
+// Velox's palette: carbon, its corners a red glow (top left) to near black (bottom right),
+// and one red for everything picked or shown.
+const CARBON_TL: Rgb = (0x3A, 0x0F, 0x16);
+const CARBON_BL: Rgb = (0x14, 0x14, 0x18);
+const CARBON_TR: Rgb = (0x1E, 0x1E, 0x24);
+const CARBON_BR: Rgb = (0x0B, 0x0B, 0x0D);
 const WHITE: Rgb = (0xFF, 0xFF, 0xFF);
-const IVORY: Rgb = (0xFB, 0xF3, 0xED);
-const LILAC: Rgb = (0xD5, 0xA2, 0xD4);
-const INK: Rgb = (0x24, 0x00, 0x38);
-const PINK: Rgb = (0xFD, 0x74, 0xAF);
-const DIM: Rgb = (0xB8, 0x9C, 0xC0);
+/// The red of Velox: the tab shown, the row picked, section names, switches on.
+const RED: Rgb = (0xE8, 0x26, 0x33);
+/// Warnings and notes: a lighter red, to read on the carbon.
+const ROSE: Rgb = (0xFF, 0x8A, 0x84);
+/// The tabs not shown.
+const SILVER: Rgb = (0xB4, 0xB6, 0xBE);
+const DIM: Rgb = (0x8C, 0x8E, 0x96);
+/// A switch that is off.
+const STEEL: Rgb = (0x4A, 0x4C, 0x54);
+/// The reset question's ground.
+const OXBLOOD: Rgb = (0x1C, 0x0A, 0x0E);
 
-const TITLE_FACE: &str = "Bahnschrift SemiBold Condensed";
-const HEAD_FACE: &str = "Bahnschrift SemiBold Condensed";
-const BODY_FACE: &str = "Verdana";
+const TITLE_FACE: &str = "Segoe UI Black";
+const HEAD_FACE: &str = "Segoe UI Semibold";
+const BODY_FACE: &str = "Segoe UI";
 const CHINESE_FACE: &str = "Microsoft YaHei UI";
 
 #[repr(C)]
@@ -1212,7 +1222,9 @@ impl Canvas {
     fn text(&mut self, x: f32, mid: f32, text: &str, font: Font, (r, g, b): Rgb) {
         let f = self.font(font);
         let wide: Vec<u16> = text.encode_utf16().collect();
-        let top = mid - font.1 as f32 * if font.0 == BODY_FACE { 0.70 } else { 0.62 };
+        // Segoe UI's mixed-case middle is about three quarters of its size below the cell's
+        // top; Microsoft YaHei UI's (Chinese) sits higher.
+        let top = mid - font.1 as f32 * if self.chinese { 0.70 } else { 0.76 };
         // SAFETY: our DC and font; the text is ours.
         unsafe {
             SelectObject(self.dc, f);
@@ -1483,21 +1495,21 @@ fn draw_control(
     label_end: f32,
     yes_no: (&str, &str),
 ) {
-    let ink = if picked { INK } else if dim { DIM } else { WHITE };
+    let ink = if dim && !picked { DIM } else { WHITE };
     let chevron_h = geo.s(17.0);
     match control {
         Control::Switch(on) => {
             // The word, then the switch at the right.
             let (x, wd, ht) = (geo.x(875.0), geo.s(61.0), geo.s(28.0));
-            let track = if on { PINK } else if picked { (0xB9, 0xA6, 0xBE) } else { (0x8F, 0x7B, 0x96) };
+            let track = if on { RED } else if picked { (0x6A, 0x6C, 0x74) } else { STEEL };
             c.capsule(x, mid - ht / 2.0, wd, ht, track);
             let r = ht / 2.0 - geo.s(3.0);
             let cx = if on { x + wd - ht / 2.0 } else { x + ht / 2.0 };
-            c.disc(cx, mid, r, IVORY);
+            c.disc(cx, mid, r, WHITE);
             c.text_right(geo.x(855.0), mid, if on { yes_no.0 } else { yes_no.1 }, font, ink);
         }
         Control::Choice => {
-            // As Darner's: the value, its place in the list ("1 / 4"), then both arrows at the right.
+            // The value, its place in the list ("1 / 4"), then both arrows at the right.
             let left = geo.x(arrow_right - 36.0);
             let right = geo.x(arrow_right);
             let at = values.iter().position(|v| v == value);
@@ -1527,7 +1539,7 @@ fn foot_button(c: &mut Canvas, geo: Geo, right: f32, mid: f32, word: &str, key: 
     let boxed = |c: &mut Canvas, k: &str| {
         let kw = c.width(k, key_font);
         let key_w = kw + geo.s(22.0);
-        c.outline(right - key_w, mid - r, right, mid + r, geo.s(2.0).max(1.0), WHITE, 1.0);
+        c.outline(right - key_w, mid - r, right, mid + r, geo.s(2.0).max(1.0), RED, 1.0);
         c.text(right - key_w + geo.s(11.0), mid, k, key_font, WHITE);
         key_w
     };
@@ -1535,7 +1547,7 @@ fn foot_button(c: &mut Canvas, geo: Geo, right: f32, mid: f32, word: &str, key: 
         boxed(c, if pad { "LB / RB" } else { "Q / E" })
     } else if pad {
         let cx = right - r;
-        c.ring(cx, mid, r - geo.s(1.0), geo.s(2.2), WHITE);
+        c.ring(cx, mid, r - geo.s(1.0), geo.s(2.2), RED);
         let k = key.to_string();
         let kf = (HEAD_FACE, geo.px(22.0), 400);
         let kw = c.width(&k, kf);
@@ -1560,8 +1572,8 @@ fn foot_button(c: &mut Canvas, geo: Geo, right: f32, mid: f32, word: &str, key: 
 }
 
 /// The picture of `v` for an output `w` x `h`.
-/// The menu's background into `px` (BGRA, `w` by `h`): the plum gradient, darkest bottom
-/// left, lightest top right, `alpha` solid.
+/// The menu's background into `px` (BGRA, `w` by `h`): the carbon gradient, a red glow at
+/// the top left, near black at the bottom right, `alpha` solid.
 fn background(px: &mut [u8], w: u32, h: u32, alpha: u8) {
     let (fw, fh) = ((w.max(2) - 1) as f32, (h.max(2) - 1) as f32);
     let row = w as usize * 4;
@@ -1570,7 +1582,7 @@ fn background(px: &mut [u8], w: u32, h: u32, alpha: u8) {
     let mut above = None;
     for y in 0..h as usize {
         let t = y as f32 / fh;
-        let ends = (mix_rgb(PLUM_TL, PLUM_BL, t), mix_rgb(PLUM_TR, PLUM_BR, t));
+        let ends = (mix_rgb(CARBON_TL, CARBON_BL, t), mix_rgb(CARBON_TR, CARBON_BR, t));
         if above == Some(ends) {
             px.copy_within((y - 1) * row..y * row, y * row);
             continue;
@@ -1589,16 +1601,16 @@ fn background(px: &mut [u8], w: u32, h: u32, alpha: u8) {
 /// menu under it shows.
 fn paint_reset(c: &mut Canvas, v: &View, geo: Geo, w: u32, h: u32) {
     let help_font = (BODY_FACE, geo.px(25.0), 400);
-    let (foot_mid, foot_px) = (geo.y(1036.0), geo.px(30.0));
-    c.rect(0.0, 0.0, w as f32, h as f32, (0x72, 0x3A, 0x60), 1.0, true);
-    let big = (HEAD_FACE, geo.px(80.0), 400);
+    let (foot_mid, foot_px) = (geo.y(1036.0), geo.px(26.0));
+    c.rect(0.0, 0.0, w as f32, h as f32, OXBLOOD, 1.0, true);
+    let big = (TITLE_FACE, geo.px(72.0), 400);
     let mut yy = 448.0;
     for l in c.wrap(&v.words.reset_title, big, geo.s(900.0)) {
         c.text(geo.x(480.0), geo.y(yy), &l, big, WHITE);
         yy += 86.0;
     }
     let ly = yy - 86.0 + 53.0;
-    c.gradient(geo.x(480.0), geo.y(ly), geo.x(1130.0), geo.y(ly) + geo.s(2.0).max(1.0), PINK, mix_rgb(PINK, (0x72, 0x3A, 0x60), 0.8));
+    c.gradient(geo.x(480.0), geo.y(ly), geo.x(1130.0), geo.y(ly) + geo.s(3.0).max(1.0), RED, mix_rgb(RED, OXBLOOD, 0.8));
     let mut ty = ly + 45.0;
     for l in c.wrap(&v.words.reset_text, help_font, geo.s(620.0)) {
         c.text(geo.x(480.0), geo.y(ty), &l, help_font, WHITE);
@@ -1622,31 +1634,32 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         paint_reset(&mut c, v, geo, w, h);
         return Some((w, h, c.finish()));
     }
-    // The background: the plum gradient (darkest bottom left, lightest top right), see-through.
+    // The background: the carbon gradient (a red glow at the top left), see-through.
     background(c.px(), w, h, (255.0 * (1.0 - f32::from(v.see) / 100.0)).round() as u8);
     let line_t = geo.s(1.5).max(1.0);
-    let tab_font = (TITLE_FACE, geo.px(27.0), 400);
-    let heading_font = (HEAD_FACE, geo.px(35.0), 400);
+    let tab_font = (HEAD_FACE, geo.px(23.0), 400);
+    let heading_font = (HEAD_FACE, geo.px(29.0), 400);
     let label_font = (BODY_FACE, geo.px(24.0), 400);
     let help_font = (BODY_FACE, geo.px(25.0), 400);
     let help_strong = (BODY_FACE, geo.px(25.0), 600);
 
-    // The title and the tabs.
-    c.text(geo.x(33.0), geo.y(45.0), &v.title, (TITLE_FACE, geo.px(37.0), 400), WHITE);
+    // The title, a red bar before it, and the tabs.
+    c.rect(geo.x(20.0), geo.y(27.0), geo.x(26.0), geo.y(63.0), RED, 1.0, true);
+    c.text(geo.x(36.0), geo.y(45.0), &v.title, (TITLE_FACE, geo.px(34.0), 400), WHITE);
     if let Some(line) = &v.playtime {
         let font = (BODY_FACE, geo.px(24.0), 400);
         let x = geo.x(1884.0) - c.width(line, font);
         c.text(x, geo.y(45.0), line, font, WHITE);
     }
-    // As Darner's tab bar: a narrow strip over the list's width, each tab a light see-through
-    // block as wide as its name, slanted at both sides, the tab shown white with dark letters.
-    // What does not fit is hidden, faded out where it begins; the strip slides so the tab shown
-    // is in sight. The keys that turn the tabs at both ends.
+    // The tab bar: a narrow strip over the list's width on a thin line, each tab as wide as
+    // its name, square: the tab shown a solid red block with white letters, the others silver
+    // letters alone. What does not fit is hidden, faded out where it begins; the strip slides
+    // so the tab shown is in sight. The keys that turn the tabs at both ends.
     let (ty0, ty1) = (geo.y(77.0), geo.y(112.0));
     let tmid = (ty0 + ty1) / 2.0;
     let (key_l, key_r) = if v.pad { ("LB", "RB") } else { ("Q", "E") };
     let (room0, room1) = (geo.x(76.0), geo.x(985.0));
-    let (pad_x, gap, slant, fade) = (geo.s(15.0), geo.s(6.0), geo.s(6.0), geo.s(56.0));
+    let (pad_x, gap, fade) = (geo.s(16.0), geo.s(4.0), geo.s(56.0));
     let widths: Vec<f32> = v.tabs.iter().map(|n| c.width(n, tab_font) + 2.0 * pad_x).collect();
     let mut starts = Vec::with_capacity(widths.len());
     let mut x = 0.0;
@@ -1659,7 +1672,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     let shown_end = starts[v.tab] + widths[v.tab] + if v.tab + 1 < widths.len() { fade } else { 0.0 };
     let shift = (shown_end - room).max(0.0).min((row_len - room).max(0.0));
     // The strip's ground before the tabs: what hidden parts and the fade go back to.
-    let (sx0, sx1) = (0u32, ((room1 + slant * 2.0 + geo.s(400.0)) as u32).min(w));
+    let (sx0, sx1) = (0u32, ((room1 + geo.s(400.0)) as u32).min(w));
     let (sy0, sy1) = ((ty0.floor() as u32).saturating_sub(1), (ty1.ceil() as u32 + 1).min(h));
     let ground: Vec<[u8; 4]> = {
         let bits = c.px();
@@ -1674,18 +1687,15 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     for (i, name) in v.tabs.iter().enumerate() {
         let x0 = room0 + starts[i] - shift;
         let x1 = x0 + widths[i];
-        if x1 <= room0 - slant || x0 >= room1 + slant {
+        if x1 <= room0 || x0 >= room1 {
             continue;
         }
         let active = i == v.tab;
-        let (hh, s) = (ty1 - ty0, slant);
-        // Both sides lean as "/": the bottom further left than the top.
-        c.shape((x0 - s, ty0, x1 + s, ty1), WHITE, if active { 1.0 } else { 0.16 }, true, |px, py| {
-            let off = s * ((py - ty0) / hh - 0.5);
-            (x0 - off - px).max(px - (x1 - off)).max(ty0 - py).max(py - ty1)
-        });
+        if active {
+            c.rect(x0, ty0, x1, ty1, RED, 1.0, true);
+        }
         let tw = c.width(name, tab_font);
-        c.text(x0 + (widths[i] - tw) / 2.0, tmid, name, tab_font, if active { INK } else { WHITE });
+        c.text(x0 + (widths[i] - tw) / 2.0, tmid, name, tab_font, if active { WHITE } else { SILVER });
     }
     // Past the ends: the ground again; just inside an end with more hidden past it, a fade to it.
     let (hidden_l, hidden_r) = (shift > 0.5, row_len - shift > room + 0.5);
@@ -1715,13 +1725,15 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
             }
         }
     }
+    // The strip's line, under the tabs over the room they have.
+    c.rect(room0, ty1, room1, ty1 + line_t, WHITE, 0.22, true);
     let right_key = (room0 + row_len.min(room) + geo.s(35.0)).min(room1 + geo.s(35.0));
     for (kname, kx) in [(key_l, geo.x(48.0)), (key_r, right_key)] {
-        let kf = (HEAD_FACE, geo.px(19.0), 700);
+        let kf = (HEAD_FACE, geo.px(18.0), 400);
         let kw = c.width(kname, kf);
-        let (bw, bh) = ((kw + geo.s(12.0)).max(geo.s(30.0)), geo.s(22.0));
-        c.rect(kx - bw / 2.0, tmid - bh / 2.0, kx + bw / 2.0, tmid + bh / 2.0, WHITE, 1.0, true);
-        c.text(kx - kw / 2.0, tmid, kname, kf, INK);
+        let (bw, bh) = ((kw + geo.s(12.0)).max(geo.s(30.0)), geo.s(24.0));
+        c.outline(kx - bw / 2.0, tmid - bh / 2.0, kx + bw / 2.0, tmid + bh / 2.0, geo.s(2.0).max(1.0), RED, 1.0);
+        c.text(kx - kw / 2.0, tmid, kname, kf, WHITE);
     }
 
     let (top, bottom) = (LIST_TOP, LIST_BOTTOM);
@@ -1749,17 +1761,19 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         }
         let mid = geo.y((y0 + y1) / 2.0);
         match l {
-            Line::Heading(title) => c.text(geo.x(lx0), geo.y(y0 + 35.0), title, heading_font, WHITE),
+            Line::Heading(title) => c.text(geo.x(lx0), geo.y(y0 + 35.0), title, heading_font, RED),
             Line::Row { label, value, values, control, dim, pending } => {
                 let picked = i == v.picked;
-                let ink = if picked { INK } else if *dim { DIM } else { WHITE };
+                let ink = if *dim && !picked { DIM } else { WHITE };
                 if picked {
-                    c.gradient(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx1), geo.y(y1 - 2.0), IVORY, LILAC);
+                    // A red band, a solid red bar at its left edge.
+                    c.rect(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx1), geo.y(y1 - 2.0), RED, 0.32, true);
+                    c.rect(geo.x(lx0), geo.y(y0 + 2.0), geo.x(lx0 + 5.0), geo.y(y1 - 2.0), RED, 1.0, true);
                 } else {
-                    c.rect(geo.x(lx0), geo.y(y1) - line_t, geo.x(950.0), geo.y(y1), WHITE, 0.18, false);
+                    c.rect(geo.x(lx0), geo.y(y1) - line_t, geo.x(950.0), geo.y(y1), WHITE, 0.10, false);
                 }
                 if *pending {
-                    c.disc(geo.x(lx0 + 7.0), mid, geo.s(3.5), PINK);
+                    c.disc(geo.x(lx0 + 10.0), mid, geo.s(3.5), if picked { WHITE } else { RED });
                 }
                 let label = c.fitted(label, label_font, geo.s(520.0));
                 c.text(geo.x(lx0 + 16.0), mid, &label, label_font, ink);
@@ -1784,15 +1798,15 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         let shown = (bottom - top) / total;
         let t0 = top + (bottom - top) * (scroll / total);
         let t1 = (t0 + (bottom - top) * shown).min(bottom);
-        c.rect(bx0, geo.y(t0), bx1, geo.y(t1), WHITE, 0.3, true);
+        c.rect(bx0, geo.y(t0), bx1, geo.y(t1), RED, 0.85, true);
     }
 
-    // The help on the right: the title level with the first heading, a pink line under it,
+    // The help on the right: the title level with the first heading, a red line under it,
     // then the text 39 a line.
     let (hx0, hx1): (f32, f32) = (1182.0, 1869.0);
     let mut hy = top;
     c.text(geo.x(hx0), geo.y(hy + 35.0), &v.help_title, heading_font, WHITE);
-    c.rect(geo.x(hx0), geo.y(hy + 63.0), geo.x(hx1), geo.y(hy + 63.0) + line_t, PINK, 0.9, true);
+    c.rect(geo.x(hx0), geo.y(hy + 63.0), geo.x(hx1), geo.y(hy + 63.0) + 2.0 * line_t, RED, 1.0, true);
     hy += 109.0;
     let step = 39.0;
     for l in c.wrap(&v.help_text, help_font, geo.s(hx1 - hx0)) {
@@ -1808,19 +1822,19 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
                 break;
             }
             if v.choosing == Some(n) {
-                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx1), geo.y(hy + 19.0), WHITE, 0.25, true);
-                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx0 + 6.0), geo.y(hy + 19.0), PINK, 0.9, true);
+                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx1), geo.y(hy + 19.0), RED, 0.30, true);
+                c.rect(geo.x(hx0), geo.y(hy - 19.0), geo.x(hx0 + 5.0), geo.y(hy + 19.0), RED, 1.0, true);
             }
-            c.text(geo.x(hx0 + 26.0), geo.y(hy), o, if *current { help_strong } else { help_font }, if *current { IVORY } else { WHITE });
+            c.text(geo.x(hx0 + 26.0), geo.y(hy), o, if *current { help_strong } else { help_font }, if *current { WHITE } else { SILVER });
             hy += 38.0;
         }
     }
     if !v.notes.is_empty() {
         hy += 18.0;
         for note in &v.notes {
-            // A line after a tab: plain help under the pink warning, in white.
+            // A line after a tab: plain help under the warning (light red), in white.
             let (warn, plain) = note.split_once('\t').unwrap_or((note.as_str(), ""));
-            for (part, ink, f) in [(warn, PINK, (BODY_FACE, geo.px(23.0), 400)), (plain, WHITE, help_font)] {
+            for (part, ink, f) in [(warn, ROSE, (BODY_FACE, geo.px(23.0), 400)), (plain, WHITE, help_font)] {
                 for l in c.wrap(part, f, geo.s(hx1 - hx0)) {
                     if hy > 990.0 {
                         break;
@@ -1834,7 +1848,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
 
     // The foot: what the menu says, and the buttons.
     let foot_mid = geo.y(1036.0);
-    let foot_px = geo.px(30.0);
+    let foot_px = geo.px(26.0);
     let mut right = geo.x(1884.0);
     for (word, key) in v.words.buttons.iter().rev() {
         right = foot_button(&mut c, geo, right, foot_mid, word, *key, v.pad, foot_px);
@@ -1845,7 +1859,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         let beside = right - geo.x(33.0);
         let (mid, room) = if c.width(note, f) <= beside { (foot_mid, beside) } else { (geo.y(990.0), geo.s(1851.0)) };
         let note = c.fitted(note, f, room);
-        c.text(geo.x(33.0), mid, &note, f, PINK);
+        c.text(geo.x(33.0), mid, &note, f, ROSE);
     }
 
     Some((w, h, c.finish()))
@@ -2042,7 +2056,7 @@ pub(super) mod tests {
         View {
             layout: ListLayout::new(&lines, 1, 0.0),
             chinese: false,
-            title: "LARP SETTINGS".into(),
+            title: "VELOX SETTINGS".into(),
             playtime: Some("Session 0:15   Total 2:30".into()),
             tabs: (0..7).map(|i| format!("TAB NUMBER {i}")).collect(),
             tab: 5,
@@ -2078,7 +2092,7 @@ pub(super) mod tests {
             let (fw, fh) = ((w - 1) as f32, (h - 1) as f32);
             for y in 0..h {
                 let t = y as f32 / fh;
-                let (l, r) = (mix_rgb(PLUM_TL, PLUM_BL, t), mix_rgb(PLUM_TR, PLUM_BR, t));
+                let (l, r) = (mix_rgb(CARBON_TL, CARBON_BL, t), mix_rgb(CARBON_TR, CARBON_BR, t));
                 for x in 0..w {
                     let col = mix_rgb(l, r, x as f32 / fw);
                     let i = ((y * w + x) * 4) as usize;
@@ -2106,7 +2120,7 @@ pub(super) mod tests {
                 let start: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 251) as u8).collect();
                 let mut c = Canvas::new(w as u32, h as u32, false).unwrap();
                 c.px().copy_from_slice(&start);
-                c.rect(x0, y0, x1, y1, PINK, a, solid);
+                c.rect(x0, y0, x1, y1, RED, a, solid);
                 let mut want = start.clone();
                 for y in (y0.floor() as i32).max(0)..(y1.ceil() as i32).min(h) {
                     let cy = (y1.min(y as f32 + 1.0) - y0.max(y as f32)).clamp(0.0, 1.0);
@@ -2117,7 +2131,7 @@ pub(super) mod tests {
                             continue;
                         }
                         let p = &mut want[i..i + 4];
-                        (p[0], p[1], p[2]) = (mix(p[0], PINK.2, a), mix(p[1], PINK.1, a), mix(p[2], PINK.0, a));
+                        (p[0], p[1], p[2]) = (mix(p[0], RED.2, a), mix(p[1], RED.1, a), mix(p[2], RED.0, a));
                         if solid {
                             let old = if p[3] == 0 { 255.0 } else { f32::from(p[3]) };
                             p[3] = (old + (255.0 - old) * a).round().clamp(1.0, 255.0) as u8;
@@ -2208,8 +2222,8 @@ pub(super) mod tests {
         let mut v = sample(false);
         (v.tab, v.see) = (0, 80);
         let (w, _, px) = paint(&v, 1920, 1080).expect("painted");
-        // Inside the first tab, left of its name.
-        assert_eq!(px[(80 * w + 84) as usize], [255; 4]);
+        // Inside the first tab, left of its name: Velox's red, solid.
+        assert_eq!(px[(80 * w + 84) as usize], [RED.0, RED.1, RED.2, 255]);
     }
 
     /// How long a painting takes at the window sizes players use (#5116: at 4K it was the
@@ -2238,7 +2252,7 @@ pub(super) mod tests {
         }
     }
 
-    /// A picture of the look in `LARP_MENU_SHOT` (a .ppm file), to compare with Darner's.
+    /// A picture of the look in `LARP_MENU_SHOT` (a .ppm file).
     #[test]
     #[ignore = "writes a picture; run with LARP_MENU_SHOT"]
     fn look_picture() {

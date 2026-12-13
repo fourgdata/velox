@@ -290,19 +290,23 @@ impl Look {
     }
 }
 
-const BACKGROUND: [u8; 3] = [16, 18, 24];
-const BORDER: [u8; 3] = [58, 74, 102];
-const TITLE_BAND: [u8; 3] = [26, 32, 46];
-const SELECTED_BAND: [u8; 3] = [36, 54, 86];
-const RULE: [u8; 3] = [46, 54, 70];
-const MARK: [u8; 3] = [238, 241, 246];
+// Velox's palette for the panels: carbon, a red line around the menu, the
+// title and the row picked on red bands, values in a light red.
+const BACKGROUND: [u8; 3] = [14, 14, 17];
+const BORDER: [u8; 3] = [232, 38, 51];
+const TITLE_BAND: [u8; 3] = [70, 14, 22];
+const SELECTED_BAND: [u8; 3] = [104, 22, 32];
+const RULE: [u8; 3] = [58, 46, 50];
+const MARK: [u8; 3] = [242, 242, 244];
+/// The frame rate in the performance panels: Velox's red.
+pub const RATE_RED: [u8; 3] = [255, 48, 48];
 
 fn tone(tone: Tone) -> [u8; 3] {
     match tone {
-        Tone::Heading => [238, 241, 246],
-        Tone::Text => [214, 220, 230],
-        Tone::Dim => [128, 138, 152],
-        Tone::Value => [146, 210, 255],
+        Tone::Heading => [242, 242, 244],
+        Tone::Text => [218, 218, 224],
+        Tone::Dim => [136, 138, 148],
+        Tone::Value => [255, 140, 128],
         Tone::Fixed => [228, 182, 100],
         Tone::Now => [132, 204, 148],
         Tone::Later => [212, 170, 112],

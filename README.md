@@ -70,8 +70,13 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `x86-64-v3` (AVX2) code generation.
 - A profiling build and `tools/velox/profile.cmd` record where CPU time goes
   on a player's PC (Tracy).
+- **Velox's own F10 menu:** dark carbon with red for what is picked, flat
+  square tabs (the one shown in solid red), section names in red and Segoe UI
+  throughout; the classic panel (M) has the same colours with "VELOX" in its
+  title. The frame rate in the performance panels (F9) is red.
 - Everything a player sees says Velox: the launcher, the engine
-  (`bin\velox-engine.exe`), the window title and the package files. The code
+  (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
+  package files. The code
   keeps LarpCity's internal names (crates, `LARP_*` variables) so LarpCity's
   changes can still be merged in.
 
