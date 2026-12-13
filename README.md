@@ -52,6 +52,13 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `LARP_OPT_RECORD_PRIORITY`, on by default in Velox), and its threads flush
   denormal floats to zero, which spares the CPU's slow path for them
   (`LARP_DENORMALS=keep` turns it off).
+- **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
+  game and the pages it read while the pipelines were made stayed counted as
+  RAM in use for the whole session (gigabytes on a large cache). Velox gives
+  them back to Windows' standby list once in the first ten minutes; the
+  driver gets them back at once if it reads them again
+  (`LARP_DRIVER_CACHE_TRIM=0` turns it off). `logs\play.log` says how much
+  was given back and where the rest of the process's memory lies.
 - **A complete package:** each release carries the Direct3D 12 Agility SDK,
   NVIDIA DLSS (super resolution, ray reconstruction, frame generation) and the
   Visual C++ runtime, checked against pinned hashes when it is built.
@@ -93,10 +100,11 @@ cargo build --locked --release -p larp
 
 Velox is based on LarpCity by its contributors, which is itself based on
 CNF's original `larp`. The `clzero` patch, the crowd and traffic density
-settings, the E-core placement of storage decompression and the denormal
-float mode are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
-skuza and its contributors (GPL-3.0-or-later), the first after LarpCity pull
-request #4648. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
+settings, the E-core placement of storage decompression, the denormal
+float mode and the shader cache trimmer are adapted from
+[VODKA](https://github.com/skuza-oss/vodka) by skuza and its contributors
+(GPL-3.0-or-later), the first after LarpCity pull request #4648 and the last
+from GIMZZY's larp fixes v3.0.0. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
 is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
 Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).

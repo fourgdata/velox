@@ -40,6 +40,7 @@ pub mod framewaits;
 #[cfg(feature = "aftermath")]
 mod aftermath;
 mod allocators;
+mod drivercache;
 mod askwhy;
 mod texheap;
 mod barriers;
