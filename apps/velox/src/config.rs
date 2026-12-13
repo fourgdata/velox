@@ -57,6 +57,8 @@ pub struct Settings {
     pub traffic: Option<u32>,
     /// "Playing Velox" on the player's Discord profile while the game runs.
     pub discord: bool,
+    /// The engine loads the mods in `mods\` (`crate::mods`).
+    pub mods: bool,
 }
 
 impl Default for Settings {
@@ -74,6 +76,7 @@ impl Default for Settings {
             crowd: None,
             traffic: None,
             discord: true,
+            mods: true,
         }
     }
 }
@@ -228,6 +231,7 @@ fn apply(s: &mut Settings, key: &str, v: &str) {
         "crowd_density" | "larp_crowd_density" => s.crowd = density_of(v),
         "traffic_density" | "larp_traffic_density" => s.traffic = density_of(v),
         "discord" | "larp_discord" => s.discord = on(v),
+        "mods" => s.mods = on(v),
         _ => {}
     }
 }
@@ -317,6 +321,7 @@ pub fn render(s: &Settings) -> String {
                 .map_or_else(|| "game".to_owned(), |n| format!("{n}%"))
         ),
         format!("discord = {}", u8::from(s.discord)),
+        format!("mods = {}", u8::from(s.mods)),
     ];
     lines.join("\r\n") + "\r\n"
 }
@@ -361,6 +366,7 @@ pub fn engine_env(s: &Settings) -> Vec<(&'static str, Option<String>)> {
             s.traffic.map(|n| format!("{:.2}", f64::from(n) / 100.0)),
         ),
         ("LARP_DISCORD", (!s.discord).then(|| "0".to_owned())),
+        ("LARP_NO_MODS", (!s.mods).then(|| "1".to_owned())),
     ]
 }
 
@@ -401,6 +407,7 @@ mod tests {
             crowd: Some(65),
             traffic: Some(50),
             discord: false,
+            mods: false,
         };
         let mut back = Settings::default();
         for (k, v) in ini_pairs(&render(&s)) {
@@ -481,6 +488,29 @@ mod tests {
             apply(&mut back, &k, &v);
         }
         assert!(!back.discord);
+    }
+
+    #[test]
+    fn mods_load_unless_turned_off() {
+        let get = |s: &Settings| {
+            engine_env(s)
+                .into_iter()
+                .find(|(k, _)| *k == "LARP_NO_MODS")
+                .and_then(|(_, v)| v)
+        };
+        // The engine loads mods unless LARP_NO_MODS is 1.
+        assert_eq!(get(&Settings::default()), None);
+        let off = Settings {
+            mods: false,
+            ..Settings::default()
+        };
+        assert_eq!(get(&off).as_deref(), Some("1"));
+        // A velox.ini from before 0.6.2 has no mods line: mods load.
+        let mut back = Settings::default();
+        for (k, v) in ini_pairs("discord = 1\r\n") {
+            apply(&mut back, &k, &v);
+        }
+        assert!(back.mods);
     }
 
     #[test]

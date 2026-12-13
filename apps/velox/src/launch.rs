@@ -85,7 +85,12 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
         engine(root).ok_or("The engine is missing from bin: install a build on the Builds tab.")?;
     let bin = root.join("bin");
     let logs = root.join("logs");
-    for dir in [root.join("cache"), root.join("data"), logs.clone()] {
+    for dir in [
+        root.join("cache"),
+        root.join("data"),
+        logs.clone(),
+        crate::mods::folder(root),
+    ] {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let log = logs.join("play.log");
