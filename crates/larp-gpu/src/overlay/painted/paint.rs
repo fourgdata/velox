@@ -17,7 +17,8 @@ pub(super) struct Snapshot {
     pub(super) height: u32,
 }
 
-// Palette (sRGB 0..255), the settings menu's.
+// Palette (sRGB 0..255), Velox's: the frame rates in red, the words beside them silver.
 pub(super) const O_WHITE: [u8; 3] = [255, 255, 255];
-pub(super) const O_LABEL: [u8; 3] = [213, 162, 212];
-pub(super) const O_CYAN: [u8; 3] = [253, 116, 175];
+pub(super) const O_LABEL: [u8; 3] = [196, 198, 206];
+/// The frame rates (the title's and, with frame generation, the screen's).
+pub(super) const O_RED: [u8; 3] = crate::overlay::RATE_RED;

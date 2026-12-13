@@ -81,12 +81,12 @@ impl std::fmt::Debug for Shader {
 static SHADERS: Mutex<Option<HashMap<[u8; 32], Arc<Shader>>>> = Mutex::new(None);
 
 /// For the memory lines: containers kept and their bytes, translations
-/// kept and the bytes of their host code. None of them is ever let go.
+/// kept and the bytes of their host code that is held. Containers are never
+/// let go; the host code may be, after warm-up ([`shed_code`]).
 static KEPT: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 /// What the shader table keeps in memory: containers and their bytes,
 /// translations and their bytes.
-#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn kept() -> [u64; 4] {
     use std::sync::atomic::Ordering::Relaxed;
     [
@@ -148,6 +148,201 @@ pub(crate) struct Translated {
     pub(crate) diag: Option<(u32, [u32; 3])>,
     /// Its code is a replacement's (`crate::shader_replace`), not the translation's.
     pub(crate) replaced: bool,
+    /// Where its host code is ([`Code`]): read through [`Translated::code`].
+    code: Mutex<Code>,
+}
+
+/// Where a translation's host code is. A made translation's code is moved
+/// out of `host.dxil` ([`Translated::keep_code`]) so that it can be let go
+/// once the title is in play ([`shed_code`]): every pipeline is made from
+/// it again only when it is made, and the shader cache on disk has it.
+///
+/// Velox: lets go of the code of some 19,000 translations (0.7 GB of RAM in
+/// one run) after warm-up, the idea from VODKA (skuza-oss/vodka,
+/// GPL-3.0-or-later), whose `shed_dxil` comes from DarlingLucia's `03ad2d8`.
+enum Code {
+    /// Still in `host.dxil` (made here and not kept: the tests', a variant's).
+    InHost,
+    Held(Arc<[u8]>),
+    /// Let go: its length and BLAKE3, which the code read back must match.
+    Shed { len: usize, hash: [u8; 32] },
+}
+
+/// A translation's code as made: still in `host.dxil`.
+fn in_host() -> Mutex<Code> {
+    Mutex::new(Code::InHost)
+}
+
+impl Translated {
+    /// Moves its host code out of `host.dxil` to where it can be let go, and
+    /// counts it in [`KEPT`].
+    fn keep_code(&mut self) {
+        let dxil = std::mem::take(&mut self.host.dxil);
+        KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        KEPT[3].fetch_add(dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        *self.code.get_mut().unwrap_or_else(|e| e.into_inner()) = Code::Held(Arc::from(dxil));
+    }
+
+    /// Its host code for one use. Once let go it is read back from the
+    /// shader cache: the entry of `container` (its BLAKE3 `full`), the quad
+    /// mask variant's with `quad`. `None` when that fails or gives other
+    /// code than was let go (said once per program).
+    pub(crate) fn code(&self, container: &[u8], full: &[u8; 32], quad: bool) -> Option<Arc<[u8]>> {
+        let (len, hash) = match &*self.code.lock().unwrap_or_else(|e| e.into_inner()) {
+            Code::InHost => return Some(Arc::from(&self.host.dxil[..])),
+            Code::Held(code) => return Some(Arc::clone(code)),
+            Code::Shed { len, hash } => (*len, *hash),
+        };
+        let back = read_back(container, full, quad);
+        match back {
+            Some(code) if code.len() == len && *blake3::hash(&code).as_bytes() == hash => {
+                READ_BACK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(code)
+            }
+            _ => {
+                let mut said = UNMATCHED.lock().unwrap_or_else(|e| e.into_inner());
+                if said.insert((*full, quad)) {
+                    tracing::warn!(
+                        program = %hex16(full),
+                        quad,
+                        read = back.is_some(),
+                        "shader code let go after warm-up: the shader cache did not give the same code back, a \
+                         pipeline with it is not made"
+                    );
+                }
+                None
+            }
+        }
+    }
+}
+
+/// The first 16 hex digits of a BLAKE3, as programs are named in the log.
+fn hex16(full: &[u8; 32]) -> String {
+    full[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Programs whose code was not given back, said once each.
+static UNMATCHED: Mutex<std::collections::BTreeSet<([u8; 32], bool)>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// Host code read back from the shader cache for a pipeline, since the start.
+static READ_BACK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The host code the shader cache has for `container` ([`translate`]'s), a
+/// panic of the translator caught.
+fn read_back(container: &[u8], full: &[u8; 32], quad: bool) -> Option<Arc<[u8]>> {
+    let made = catch_translation("(read back)", "", quad, || translate(container, Some(full), quad));
+    made.ok().map(|t| Arc::from(t.host.dxil))
+}
+
+/// `LARP_SHED_DXIL=0` (or `off`) keeps every translation's host code for the
+/// whole run, as LarpCity does.
+fn shed_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_SHED_DXIL")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
+
+/// Whether translations' code is let go after warm-up at all.
+pub(crate) fn shed_wanted() -> bool {
+    shed_on()
+}
+
+/// [`shed_code`], once the title is in play and no pipeline is queued:
+/// whether any code was let go.
+pub(crate) fn shed_code_in_play() -> bool {
+    make::in_play_and_idle() && shed_code().0 > 0
+}
+
+/// Lets go of the host code of every translation held, where the shader
+/// cache gives the same code back (each is read back once here, which
+/// proves it), for the pipelines made later to read it from there. Not a
+/// replacement's (its code is not in the cache), not without a shader cache.
+/// Returns the translations let go and their bytes; run on a background
+/// thread once the title is in play ([`make::in_play_and_idle`]).
+fn shed_code() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !shed_on() || !crate::shader_cache::on() {
+        return (0, 0);
+    }
+    let shaders: Vec<Arc<Shader>> = {
+        let guard = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().map(|m| m.values().cloned().collect()).unwrap_or_default()
+    };
+    let (mut count, mut bytes, mut other) = (0u64, 0u64, 0u64);
+    // Paced: all ~19,000 read back and freed in one go stalled the game for
+    // up to two seconds. Work comes in slices with a rest after each, and
+    // stops (until the next look) once the title makes pipelines again.
+    let mut pace = Pace::new();
+    let mut stopped = false;
+    for s in &shaders {
+        if s.container.is_empty() {
+            continue;
+        }
+        if pace.rest() && !make::in_play_and_idle() {
+            stopped = true;
+            break;
+        }
+        for (slot, quad) in [(&s.translated, false), (&s.quad, true), (&s.unreplaced, false), (&s.unreplaced_quad, true)] {
+            let Some(Some(t)) = slot.get() else { continue };
+            if t.replaced {
+                continue;
+            }
+            let held = match &*t.code.lock().unwrap_or_else(|e| e.into_inner()) {
+                Code::Held(code) => Arc::clone(code),
+                _ => continue,
+            };
+            if read_back(&s.container, &s.blake3, quad).as_deref() != Some(&held[..]) {
+                other += 1;
+                continue;
+            }
+            let mut code = t.code.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(&*code, Code::Held(c) if Arc::ptr_eq(c, &held)) {
+                *code = Code::Shed { len: held.len(), hash: *blake3::hash(&held).as_bytes() };
+                count += 1;
+                bytes += held.len() as u64;
+                KEPT[2].fetch_sub(1, Relaxed);
+                KEPT[3].fetch_sub(held.len() as u64, Relaxed);
+            }
+        }
+    }
+    if count + other > 0 {
+        tracing::info!(
+            "shader code let go after warm-up (LARP_SHED_DXIL): {count} translations, {} MB; {other} kept as the \
+             shader cache gave other code back; read back for pipelines since the start {}{}",
+            bytes >> 20,
+            READ_BACK.load(Relaxed),
+            if stopped { "; stopped as pipelines are made again, the rest at the next look" } else { "" },
+        );
+    }
+    (count, bytes)
+}
+
+/// Slices of [`shed_code`]'s work: [`Pace::WORK`] of it, then a rest of
+/// [`Pace::REST`] (a quarter of the time at most).
+struct Pace {
+    since: std::time::Instant,
+}
+
+impl Pace {
+    const WORK: std::time::Duration = std::time::Duration::from_millis(4);
+    const REST: std::time::Duration = std::time::Duration::from_millis(12);
+
+    fn new() -> Self {
+        Pace { since: std::time::Instant::now() }
+    }
+
+    /// Rests if this slice's work is done: whether it rested.
+    fn rest(&mut self) -> bool {
+        if self.since.elapsed() < Self::WORK {
+            return false;
+        }
+        std::thread::sleep(Self::REST);
+        self.since = std::time::Instant::now();
+        true
+    }
 }
 
 fn shader_save_dir() -> Option<&'static std::path::Path> {
@@ -228,8 +423,9 @@ impl Shader {
                              since they met"
                         );
                     }
-                    KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Ok(t) = &mut done {
+                    t.keep_code();
                 }
                 match &done {
                     Ok(t) => tracing::trace!(
@@ -305,9 +501,8 @@ impl Shader {
             });
             drop(zone);
             match done {
-                Ok(t) => {
-                    KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    KEPT[3].fetch_add(t.host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                Ok(mut t) => {
+                    t.keep_code();
                     Some(t)
                 }
                 Err(error) => {
@@ -370,7 +565,8 @@ impl Shader {
                 });
                 drop(zone);
                 match done {
-                    Ok(t) => {
+                    Ok(mut t) => {
+                        t.keep_code();
                         let first = t.depth_first;
                         let stores = t.stores || t.stores_images;
                         tracing::trace!(
@@ -436,8 +632,8 @@ fn quad_mask_source(first: &Shader, fallback: bool) -> Option<&Translated> {
 /// `fallback` makes its input signature from the same original translation
 /// that the first stage will use.
 pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shader>> {
-    let source = quad_mask_source(first, fallback)?;
-    let host = match larp_shader::emit::quad_mask_ps(&source.host.dxil) {
+    let source = quad_mask_source(first, fallback)?.code(&first.container, &first.blake3, false)?;
+    let host = match larp_shader::emit::quad_mask_ps(&source) {
         Ok(host) => host,
         Err(e) => {
             tracing::warn!(first = %first.hash, error = %e, "quad mask variant: no pixel stage made");
@@ -455,6 +651,7 @@ pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shad
         depth_first: false,
         diag: None,
         replaced: false,
+        code: in_host(),
     }));
     Some(Arc::new(Shader {
         stage: "pixel",
@@ -529,6 +726,7 @@ fn translated_from_meta(
         depth_first: meta.depth_first,
         diag: meta.diag,
         replaced: false,
+        code: in_host(),
     }
 }
 

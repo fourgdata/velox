@@ -52,6 +52,17 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `LARP_OPT_RECORD_PRIORITY`, on by default in Velox), and its threads flush
   denormal floats to zero, which spares the CPU's slow path for them
   (`LARP_DENORMALS=keep` turns it off).
+- **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
+  game and the pages it read while the pipelines were made stayed counted as
+  RAM in use for the whole session (gigabytes on a large cache). Velox gives
+  them back to Windows' standby list once in the first ten minutes; the
+  driver gets them back at once if it reads them again
+  (`LARP_DRIVER_CACHE_TRIM=0` turns it off). Once the game is in play,
+  Velox also lets go of the translated shader code it held for every
+  shader (some 0.7 GB): a pipeline made later reads its shaders' code back
+  from the shader cache on disk (`LARP_SHED_DXIL=0` keeps it all).
+  `logs\play.log` says how much was given back and where the rest of the
+  process's memory lies.
 - **A complete package:** each release carries the Direct3D 12 Agility SDK,
   NVIDIA DLSS (super resolution, ray reconstruction, frame generation) and the
   Visual C++ runtime, checked against pinned hashes when it is built.
@@ -59,8 +70,17 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `x86-64-v3` (AVX2) code generation.
 - A profiling build and `tools/velox/profile.cmd` record where CPU time goes
   on a player's PC (Tracy).
+- **Velox's own F10 menu:** dark carbon with red for what is picked, flat
+  square tabs (the one shown in solid red), section names in red and Segoe UI
+  throughout; the classic panel (M) has the same colours with "VELOX" in its
+  title. The frame rate in the performance panels (F9) is red.
+- **Discord:** while the game runs, the player's Discord profile shows
+  "Playing Velox" with Velox's logo, the console the game runs as, the frame
+  rate and the time played. It talks only to the Discord app on the same PC;
+  the launcher's Settings tab turns it off (`LARP_DISCORD=0`).
 - Everything a player sees says Velox: the launcher, the engine
-  (`bin\velox-engine.exe`), the window title and the package files. The code
+  (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
+  package files. The code
   keeps LarpCity's internal names (crates, `LARP_*` variables) so LarpCity's
   changes can still be merged in.
 
@@ -93,10 +113,12 @@ cargo build --locked --release -p larp
 
 Velox is based on LarpCity by its contributors, which is itself based on
 CNF's original `larp`. The `clzero` patch, the crowd and traffic density
-settings, the E-core placement of storage decompression and the denormal
-float mode are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
+settings, the E-core placement of storage decompression, the denormal
+float mode, the shader cache trimmer and letting go of shader code after
+warm-up are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
 skuza and its contributors (GPL-3.0-or-later), the first after LarpCity pull
-request #4648. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
+request #4648, the trimmer from GIMZZY's larp fixes v3.0.0 and the last
+from DarlingLucia's `03ad2d8`. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
 is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
 Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).

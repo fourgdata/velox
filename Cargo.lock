@@ -1272,6 +1272,7 @@ dependencies = [
  "cc",
  "larp-core",
  "larp-formats",
+ "larp-gpu",
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
@@ -1309,7 +1310,6 @@ dependencies = [
  "iced-x86",
  "larp-core",
  "larp-pe",
- "larp-tracy",
  "thiserror 2.0.21",
  "tracing",
  "windows-sys 0.61.2",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "velox"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "eframe",
  "rfd",

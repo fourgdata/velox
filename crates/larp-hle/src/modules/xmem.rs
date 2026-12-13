@@ -1989,7 +1989,7 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
     let standard = larp_gpu::console::current().title_memory().1;
     let moved = kind == TITLE_TO_SYSTEM
         && TRANSFERRED
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |t| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |t| {
                 t.checked_add(size).filter(|&t| t <= standard)
             })
             .is_ok();
@@ -1998,6 +1998,9 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
 
 pub(crate) fn module() -> HleModule {
     larp_gpu::regions::mapped_pages_from(mapped_pages);
+    // Velox: the memory lines split our allocator's arenas into the title's
+    // blocks and ours.
+    larp_gpu::title_heap_from(|| HEAP_BYTES.load(Ordering::Relaxed));
     HleModule {
         name: "xmem",
         dlls: &["xmem.dll"],

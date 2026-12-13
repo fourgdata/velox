@@ -46,6 +46,11 @@ pub fn use_shader_cache(dir: PathBuf) {
     }
 }
 
+/// Whether translations go through the shader cache on disk.
+pub(crate) fn on() -> bool {
+    CACHE.get().is_some()
+}
+
 /// Flushes any pending async shader cache writes to disk.
 pub(crate) fn end() {
     if let Some(cache) = CACHE.get() {
@@ -828,7 +833,7 @@ fn decode_entry(bytes: &[u8]) -> Option<CachedEntry> {
     }
 
     let flags = r.word()?;
-    if flags & !0x1F7F != 0 {
+    if flags & !0x3F7F != 0 {
         return None;
     }
     let facts = emit::ProgramFacts::from_bits((flags >> 8) as u8)?;

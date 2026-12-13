@@ -55,6 +55,8 @@ pub struct Settings {
     /// `None`: the game's own setting (F10). Else the cars the game spawns,
     /// in percent of its own number (0 to 150).
     pub traffic: Option<u32>,
+    /// "Playing Velox" on the player's Discord profile while the game runs.
+    pub discord: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +73,7 @@ impl Default for Settings {
             hdr: false,
             crowd: None,
             traffic: None,
+            discord: true,
         }
     }
 }
@@ -224,6 +227,7 @@ fn apply(s: &mut Settings, key: &str, v: &str) {
         "hdr" | "larp_hdr" => s.hdr = on(v),
         "crowd_density" | "larp_crowd_density" => s.crowd = density_of(v),
         "traffic_density" | "larp_traffic_density" => s.traffic = density_of(v),
+        "discord" | "larp_discord" => s.discord = on(v),
         _ => {}
     }
 }
@@ -312,6 +316,7 @@ pub fn render(s: &Settings) -> String {
             s.traffic
                 .map_or_else(|| "game".to_owned(), |n| format!("{n}%"))
         ),
+        format!("discord = {}", u8::from(s.discord)),
     ];
     lines.join("\r\n") + "\r\n"
 }
@@ -355,6 +360,7 @@ pub fn engine_env(s: &Settings) -> Vec<(&'static str, Option<String>)> {
             "LARP_TRAFFIC_DENSITY",
             s.traffic.map(|n| format!("{:.2}", f64::from(n) / 100.0)),
         ),
+        ("LARP_DISCORD", (!s.discord).then(|| "0".to_owned())),
     ]
 }
 
@@ -394,6 +400,7 @@ mod tests {
             hdr: true,
             crowd: Some(65),
             traffic: Some(50),
+            discord: false,
         };
         let mut back = Settings::default();
         for (k, v) in ini_pairs(&render(&s)) {
@@ -453,6 +460,27 @@ mod tests {
         };
         assert_eq!(get("LARP_CROWD_DENSITY").as_deref(), Some("0.65"));
         assert_eq!(get("LARP_TRAFFIC_DENSITY").as_deref(), Some("1.00"));
+    }
+
+    #[test]
+    fn discord_is_on_unless_turned_off() {
+        let get = |s: &Settings| {
+            engine_env(s)
+                .into_iter()
+                .find(|(k, _)| *k == "LARP_DISCORD")
+                .and_then(|(_, v)| v)
+        };
+        assert_eq!(get(&Settings::default()), None);
+        let off = Settings {
+            discord: false,
+            ..Settings::default()
+        };
+        assert_eq!(get(&off).as_deref(), Some("0"));
+        let mut back = Settings::default();
+        for (k, v) in ini_pairs("discord = 0\r\n") {
+            apply(&mut back, &k, &v);
+        }
+        assert!(!back.discord);
     }
 
     #[test]
