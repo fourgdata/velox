@@ -272,9 +272,18 @@ fn shed_code() -> (u64, u64) {
         guard.as_ref().map(|m| m.values().cloned().collect()).unwrap_or_default()
     };
     let (mut count, mut bytes, mut other) = (0u64, 0u64, 0u64);
+    // Paced: all ~19,000 read back and freed in one go stalled the game for
+    // up to two seconds. Work comes in slices with a rest after each, and
+    // stops (until the next look) once the title makes pipelines again.
+    let mut pace = Pace::new();
+    let mut stopped = false;
     for s in &shaders {
         if s.container.is_empty() {
             continue;
+        }
+        if pace.rest() && !make::in_play_and_idle() {
+            stopped = true;
+            break;
         }
         for (slot, quad) in [(&s.translated, false), (&s.quad, true), (&s.unreplaced, false), (&s.unreplaced_quad, true)] {
             let Some(Some(t)) = slot.get() else { continue };
@@ -302,12 +311,38 @@ fn shed_code() -> (u64, u64) {
     if count + other > 0 {
         tracing::info!(
             "shader code let go after warm-up (LARP_SHED_DXIL): {count} translations, {} MB; {other} kept as the \
-             shader cache gave other code back; read back for pipelines since the start {}",
+             shader cache gave other code back; read back for pipelines since the start {}{}",
             bytes >> 20,
             READ_BACK.load(Relaxed),
+            if stopped { "; stopped as pipelines are made again, the rest at the next look" } else { "" },
         );
     }
     (count, bytes)
+}
+
+/// Slices of [`shed_code`]'s work: [`Pace::WORK`] of it, then a rest of
+/// [`Pace::REST`] (a quarter of the time at most).
+struct Pace {
+    since: std::time::Instant,
+}
+
+impl Pace {
+    const WORK: std::time::Duration = std::time::Duration::from_millis(4);
+    const REST: std::time::Duration = std::time::Duration::from_millis(12);
+
+    fn new() -> Self {
+        Pace { since: std::time::Instant::now() }
+    }
+
+    /// Rests if this slice's work is done: whether it rested.
+    fn rest(&mut self) -> bool {
+        if self.since.elapsed() < Self::WORK {
+            return false;
+        }
+        std::thread::sleep(Self::REST);
+        self.since = std::time::Instant::now();
+        true
+    }
 }
 
 fn shader_save_dir() -> Option<&'static std::path::Path> {
