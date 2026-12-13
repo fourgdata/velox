@@ -2476,10 +2476,14 @@ fn should_say_warm_start(
 /// the picture while pipelines are being made, a bar and "made / of" for
 /// the batch since the queue was last empty (while the title is held, and
 /// later for a batch of [`SHOWN_FROM`] or more), and that ends the hold.
+/// While the panel shows, its bar is animated ([`bar_parts`]): the panel is
+/// drawn again each [`BAR_TICK`].
 fn progress() {
     /// A batch smaller than this after the hold is not shown: a handful
     /// made in play would flash the bar.
     const SHOWN_FROM: u64 = 10;
+    /// How long the thread sleeps between looks while no panel shows.
+    const IDLE_TICK: Duration = Duration::from_millis(250);
     /// How often the warm-start line may repeat while a long rebuild runs.
     const WARM_EVERY: Duration = Duration::from_secs(30);
     let spawned = std::thread::Builder::new().name("larp-pipelines-progress".into()).spawn(|| {
@@ -2488,12 +2492,14 @@ fn progress() {
         let mut previous = CacheCounts::default();
         let mut empty_since: Option<Instant> = None;
         let mut shown = None;
+        // When the panel began to show: its bar's animation runs from there.
+        let mut shown_since: Option<Instant> = None;
         let started = Instant::now();
         let mut warm_at: Option<Instant> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
         loop {
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(if shown.is_some() { BAR_TICK } else { IDLE_TICK });
             let paused = DRAWN_COMMIT_LOW.load(Ordering::Relaxed);
             if commit_sample_wanted(keep_graphics_pipelines(), keep_drawn_pipelines_enabled(), paused)
                 && last_commit_sample.elapsed() >= COMMIT_SAMPLE_INTERVAL
@@ -2591,6 +2597,7 @@ fn progress() {
                 if !HOLD.load(Ordering::Relaxed) {
                     batch_from = finished;
                     previous = totals;
+                    shown_since = None;
                     if shown.take().is_some() {
                         crate::overlay::hide_top();
                     }
@@ -2599,9 +2606,13 @@ fn progress() {
             } else {
                 empty_since = None;
             }
-            if (hold || of >= SHOWN_FROM) && shown != Some((made, of, counts)) {
-                shown = Some((made, of, counts));
-                crate::overlay::show_at_top(progress_panel(made, of, counts));
+            if hold || of >= SHOWN_FROM {
+                let since = shown_since.get_or_insert_with(Instant::now).elapsed();
+                let step = since.as_millis() as u64 / BAR_TICK.as_millis() as u64;
+                if shown != Some((made, of, counts, step)) {
+                    shown = Some((made, of, counts, step));
+                    crate::overlay::show_at_top(progress_panel(made, of, counts, since));
+                }
             }
         }
     });
@@ -2638,7 +2649,72 @@ impl CacheCounts {
     }
 }
 
-fn progress_panel(made: u64, of: u64, counts: CacheCounts) -> crate::overlay::Panel {
+/// How often the progress panel's bar moves: the panel is drawn again on
+/// the present path each time, a few hundred pixels.
+const BAR_TICK: Duration = Duration::from_millis(50);
+/// One sweep of the light along the bar.
+const BAR_SWEEP_MS: u64 = 1600;
+/// One beat of the bar's head.
+const BAR_BEAT_MS: u64 = 900;
+/// The pieces the bar's filled part is drawn in, for its shading.
+const BAR_PIECES: u64 = 128;
+/// Velox's red, from the bar's start to its head, the light that sweeps
+/// along it, and the head's colour at the top of its beat.
+const BAR_FROM: [u8; 3] = [120, 16, 26];
+const BAR_TO: [u8; 3] = [232, 38, 51];
+const BAR_LIGHT: [u8; 3] = [255, 178, 178];
+const BAR_HEAD: [u8; 3] = [255, 236, 236];
+
+/// `a` to `b` by `t` (0 to 1).
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8)
+}
+
+/// The progress bar's parts ([`crate::overlay::Band::Meter`]) `since` the
+/// panel began to show: its filled part, `filled` 65,535ths of the track,
+/// in Velox's red, darker at the start; a light sweeping along it once in
+/// [`BAR_SWEEP_MS`]; and its head beating once in [`BAR_BEAT_MS`]. The
+/// parts' lengths add up to `filled`.
+fn bar_parts(filled: u16, since: Duration) -> Vec<(u16, [u8; 3])> {
+    let filled = u64::from(filled);
+    if filled == 0 {
+        return Vec::new();
+    }
+    let ms = since.as_millis() as u64;
+    // The light, a quarter of the filled part wide (at least a 24th of the
+    // track), enters at the start and leaves past the head.
+    let half = (filled / 8).max(u64::from(u16::MAX) / 48);
+    let sweep = (ms % BAR_SWEEP_MS) as f32 / BAR_SWEEP_MS as f32;
+    let centre = sweep * (filled + 2 * half) as f32 - half as f32;
+    let beat = 0.5 - 0.5 * (std::f32::consts::TAU * (ms % BAR_BEAT_MS) as f32 / BAR_BEAT_MS as f32).cos();
+    let head = (u64::from(u16::MAX) / 64).min(filled / 4).max(1);
+    let body = filled - head;
+    let mut parts: Vec<(u16, [u8; 3])> = Vec::new();
+    let mut push = |len: u64, colour: [u8; 3]| {
+        if len == 0 {
+            return;
+        }
+        match parts.last_mut() {
+            Some((l, c)) if *c == colour => *l += len as u16,
+            _ => parts.push((len as u16, colour)),
+        }
+    };
+    let pieces = BAR_PIECES.min(body);
+    let mut at = 0;
+    for i in 0..pieces {
+        let next = body * (i + 1) / pieces;
+        let middle = (at + next) as f32 / 2.0;
+        let base = mix(BAR_FROM, BAR_TO, middle / filled as f32);
+        let near = 1.0 - (middle - centre).abs() / half as f32;
+        push(next - at, mix(base, BAR_LIGHT, near));
+        at = next;
+    }
+    push(head, mix(BAR_TO, BAR_HEAD, beat));
+    parts
+}
+
+fn progress_panel(made: u64, of: u64, counts: CacheCounts, since: Duration) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     use larp_core::i18n::{display_width, text};
     let title = text("overlay.preparing_pipelines");
@@ -2668,7 +2744,7 @@ fn progress_panel(made: u64, of: u64, counts: CacheCounts) -> crate::overlay::Pa
                 band: Band::Plain,
                 spans: vec![Span { column: 0, text: detail, tone: Tone::Text }],
             },
-            Row { band: Band::Meter { parts: vec![(filled, [120, 170, 255])], mark: None, thick: 4 }, spans: Vec::new() },
+            Row { band: Band::Meter { parts: bar_parts(filled, since), mark: None, thick: 8 }, spans: Vec::new() },
         ],
     }
     .fit(columns)
@@ -4658,7 +4734,7 @@ mod tests {
             warm,
             CacheCounts { loaded: 100, skipped: 1900, new: 58000 },
         ] {
-            let panel = progress_panel(51000, 82000, counts);
+            let panel = progress_panel(51000, 82000, counts, Duration::ZERO);
             assert_eq!(panel.rows[0].spans[0].text, text("overlay.preparing_pipelines"));
             assert_eq!(panel.rows[0].spans[1].text, "51000 / 82000");
             let detail = &panel.rows[1].spans[0].text;
@@ -4670,6 +4746,50 @@ mod tests {
         assert_eq!(warm.since(warm), CacheCounts::default());
         let next = CacheCounts { new: 3, ..warm };
         assert_eq!(next.since(warm), CacheCounts { new: 3, ..Default::default() });
+    }
+
+    #[test]
+    fn the_progress_bar_fills_what_is_made_whatever_its_animation() {
+        let len = |parts: &[(u16, [u8; 3])]| parts.iter().map(|&(l, _)| u64::from(l)).sum::<u64>();
+        // 51,000 of 82,000 made: 40,759 65,535ths of the track (40,759.6).
+        let filled = (51_000u64 * u64::from(u16::MAX) / 82_000) as u16;
+        assert_eq!(filled, 40_759);
+        for ms in (0..4000).step_by(50) {
+            let parts = bar_parts(filled, Duration::from_millis(ms));
+            assert_eq!(len(&parts), u64::from(filled), "at {ms} ms");
+        }
+        for filled in [1, 2, 3, 100, 1000, u16::MAX] {
+            assert_eq!(len(&bar_parts(filled, Duration::from_millis(700))), u64::from(filled));
+        }
+        assert!(bar_parts(0, Duration::from_millis(700)).is_empty());
+    }
+
+    #[test]
+    fn the_light_sweeps_along_the_bar_from_its_start() {
+        // Where the brightest part of the body starts, in 65,535ths.
+        let brightest = |ms: u64| {
+            let parts = bar_parts(u16::MAX, Duration::from_millis(ms));
+            let body = &parts[..parts.len() - 1];
+            let mut at = 0u64;
+            let mut best = (0u32, 0u64);
+            for &(len, c) in body {
+                let light = c.iter().map(|&v| u32::from(v)).sum::<u32>();
+                if light > best.0 {
+                    best = (light, at);
+                }
+                at += u64::from(len);
+            }
+            best.1
+        };
+        let quarter = BAR_SWEEP_MS / 4;
+        let (a, b, c) = (brightest(quarter), brightest(2 * quarter), brightest(3 * quarter));
+        assert!(a < b && b < c, "{a} {b} {c}");
+        // One sweep later it is where it was.
+        assert_eq!(brightest(quarter + BAR_SWEEP_MS), a);
+        // The head beats: dark red at the start of a beat, near white at its middle.
+        let head = |ms: u64| *bar_parts(u16::MAX, Duration::from_millis(ms)).last().map(|(_, c)| c).unwrap();
+        assert_eq!(head(0), BAR_TO);
+        assert_eq!(head(BAR_BEAT_MS / 2), BAR_HEAD);
     }
 
     #[test]
