@@ -44,6 +44,10 @@ tracy = ["larp-tracy/tracy"]
 # NVIDIA's Aftermath on Windows (`larp-gpu` `aftermath.rs`, `LARP_AFTERMATH`): built only
 # when asked for (`--features aftermath`).
 aftermath = ["larp-hle/aftermath"]
+# The training build for profile-guided optimization: writes the counts of a
+# build compiled with `-Cprofile-generate` while the game runs (`pgo.rs`).
+# Only with that flag: without it the profiler runtime is not linked.
+pgo-train = []
 
 [lints]
 workspace = true
