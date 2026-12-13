@@ -17,12 +17,11 @@ use std::time::UNIX_EPOCH;
 
 use crate::Console;
 
-/// The stream budget Safe Mode assumes when the command line gave none: an
-/// 8 GB card's, where the menu or the title's own choice may be larger.
-pub const STREAM_BUDGET_MB: u64 = 2000;
-
-/// The card budget Safe Mode assumes when the command line gave none.
-pub const CARD_BUDGET_MB: u64 = 4096;
+// Velox: Safe Mode sets no budgets of its own. A stream budget below the
+// automatic one, or a card budget of 4 GB on an 8 GB card, starves the
+// title's stream pool, and the title then stops on its own streaming
+// deadlock check while it loads (+0x2279daa): a crash that would arm the
+// next Safe Mode run in turn.
 
 /// One environment variable Safe Mode sets, its value and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -372,8 +371,8 @@ pub fn plan(safe: bool, strict: bool, cache_dir: &Path, given: Given) -> Plan {
         safe: true,
         strict,
         console: given.console.or(Some(Console::SeriesS)),
-        stream_budget: given.stream_budget.or(Some(STREAM_BUDGET_MB)),
-        card_budget: given.card_budget.or(Some(CARD_BUDGET_MB)),
+        stream_budget: given.stream_budget,
+        card_budget: given.card_budget,
         overrides,
         left_alone,
         given,
@@ -550,13 +549,11 @@ mod tests {
     }
 
     #[test]
-    fn safe_defaults_the_budgets_and_the_console() {
+    fn safe_defaults_the_console_and_leaves_the_budgets() {
         let plan = safe_plan();
-        assert_eq!(plan.stream_budget, Some(STREAM_BUDGET_MB));
-        assert_eq!(plan.card_budget, Some(CARD_BUDGET_MB));
+        assert_eq!(plan.stream_budget, None);
+        assert_eq!(plan.card_budget, None);
         assert_eq!(plan.console, Some(Console::SeriesS));
-        assert_eq!(STREAM_BUDGET_MB, 2000);
-        assert_eq!(CARD_BUDGET_MB, 4096);
     }
 
     #[test]
@@ -594,8 +591,6 @@ mod tests {
             "LARP_FRAME_GENERATION=off",
             "LARP_DISPLAY_MODE=windowed",
             "safe-pipelines",
-            "2000 MB",
-            "4096 MB",
             "Series S",
         ] {
             assert!(text.contains(important), "{important} not in:\n{text}");
