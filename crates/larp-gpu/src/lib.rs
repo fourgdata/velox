@@ -45,6 +45,8 @@ mod affinity;
 pub use affinity::set_preload_cores;
 mod allocators;
 mod drivercache;
+// Velox: the game on the player's Discord profile.
+mod discord;
 mod askwhy;
 mod texheap;
 mod barriers;

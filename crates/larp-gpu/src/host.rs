@@ -1489,6 +1489,8 @@ fn sweep() {
     crate::pipeline::save_lists_soon();
     // Velox: the NVIDIA shader cache's views out of the working set.
     crate::drivercache::start();
+    // Velox: the game on the player's Discord profile.
+    crate::discord::start();
     crate::shadow::let_go_idle();
     let finished = finished();
     crate::shadow::trim_uploads(finished, now);
@@ -17288,6 +17290,7 @@ impl Meter {
         crate::overlay::perf::second(busy, copy_mb);
         crate::hostmem::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);
+        crate::discord::second(fps);
         crate::placedrt::second();
         crate::heapfeed::line(frames);
         copy_line(frames);

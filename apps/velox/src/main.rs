@@ -380,6 +380,11 @@ impl App {
                 ui.label("HDR output");
                 ui.checkbox(&mut s.hdr, "HDR10");
                 ui.end_row();
+
+                ui.label("Discord");
+                ui.checkbox(&mut s.discord, "Show \"Playing Velox\" on my profile")
+                    .on_hover_text("Discord must be open on this PC. Shows the console, the frame rate and the time played.");
+                ui.end_row();
             });
         ui.add_space(12.0);
         ui.horizontal(|ui| {

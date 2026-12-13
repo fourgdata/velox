@@ -74,6 +74,10 @@ against that baseline with `tools/frame-report/frame_report.py`.
   square tabs (the one shown in solid red), section names in red and Segoe UI
   throughout; the classic panel (M) has the same colours with "VELOX" in its
   title. The frame rate in the performance panels (F9) is red.
+- **Discord:** while the game runs, the player's Discord profile shows
+  "Playing Velox" with Velox's logo, the console the game runs as, the frame
+  rate and the time played. It talks only to the Discord app on the same PC;
+  the launcher's Settings tab turns it off (`LARP_DISCORD=0`).
 - Everything a player sees says Velox: the launcher, the engine
   (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
   package files. The code
