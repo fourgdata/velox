@@ -18,6 +18,12 @@ on:
         type: boolean
         required: false
         default: false
+      pgo:
+        description: 'Profile-guided optimization of the engine: off; train (an instrumented build that writes a profile while the game is played); use (optimized by velox.proftext on the velox-pgo branch)'
+        type: choice
+        options: [off, train, use]
+        required: false
+        default: 'off'
   push:
     tags: ['velox-*']
 
@@ -62,13 +68,37 @@ jobs:
       - name: Install the pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
 
+      # PGO_FLAGS and PGO_FEATURES go to the engine's build only (the
+      # release variant): `train` instruments it and adds the writer that
+      # saves its counts during play (apps/larp/src/pgo.rs); `use` builds it
+      # with the profile merged from the velox-pgo branch's velox.proftext,
+      # which `llvm-profdata merge --text` makes from the training runs.
+      - name: Profile-guided optimization
+        if: matrix.variant == 'release' && inputs.pgo != '' && inputs.pgo != 'off'
+        shell: bash
+        run: |
+          if [ "${{ inputs.pgo }}" = train ]; then
+            echo "PGO_FLAGS=-Cprofile-generate=pgo" >> "$GITHUB_ENV"
+            echo "PGO_FEATURES=--features pgo-train" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rustup component add llvm-tools
+          profdata="$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-profdata.exe"
+          git fetch --depth=1 origin velox-pgo
+          git show FETCH_HEAD:velox.proftext > "$RUNNER_TEMP/velox.proftext"
+          "$profdata" merge -o "$RUNNER_TEMP/velox.profdata" "$RUNNER_TEMP/velox.proftext"
+          "$profdata" show "$RUNNER_TEMP/velox.profdata" | tail -n 4
+          echo "PGO_FLAGS=-Cprofile-use=$(cygpath -w "$RUNNER_TEMP/velox.profdata") -Cllvm-args=-no-pgo-warn-mismatch" >> "$GITHUB_ENV"
+
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
           key: velox-${{ matrix.variant }}
 
       - name: Build the engine
-        run: cargo build --locked --profile ${{ matrix.profile }} -p larp ${{ matrix.features }}
+        env:
+          RUSTFLAGS: -C target-cpu=x86-64-v3 ${{ env.PGO_FLAGS }}
+        run: cargo build --locked --profile ${{ matrix.profile }} -p larp ${{ matrix.features }} ${{ env.PGO_FEATURES }}
 
       - name: Build the launcher
         if: matrix.variant == 'release'

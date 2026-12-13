@@ -36,6 +36,8 @@ mod hud_virtual;
 mod inspect;
 mod mips;
 mod mods;
+#[cfg(feature = "pgo-train")]
+mod pgo;
 #[cfg(windows)]
 mod nvprofile;
 mod pieces;
@@ -426,6 +428,10 @@ fn main() -> Result<()> {
             // Mode on the next launch.
             if let Some(marker) = &marker {
                 marker.arm_for_run();
+            }
+            #[cfg(feature = "pgo-train")]
+            if execute {
+                pgo::start();
             }
             let result = run::run(
                 &exe,

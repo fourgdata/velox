@@ -325,11 +325,16 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
 ///
 /// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
 /// with refusals at the pool's budget or the card's use past its target;
-/// down one after a calm of [`LOWER_FRAMES`] frames (no refusals, the pool
-/// under nine tenths of its budget, the card under its target), the calm
-/// asked for doubling each time a lowering is undone soon after
-/// ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings. A card with room
-/// stays at level 0: nothing changes there.
+/// down one after a calm of [`LOWER_FRAMES`] frames (no refusals, the card
+/// under its target), the calm asked for doubling each time a lowering is
+/// undone soon after ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings.
+/// A pool at nine tenths of its budget or more asks for a calm
+/// [`FULL_CALM_SHIFT`] doublings longer, but is calm: the title keeps its
+/// pool full whatever the level, as a cache, so holding for a full pool
+/// kept the textures thinned for the rest of the run once a crowded street
+/// had raised the level. A lowering is then a probe, and the bounces space
+/// the probes out where the budget is truly short. A card with room stays
+/// at level 0: nothing changes there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pressure {
     pub(crate) level: u32,
@@ -361,6 +366,10 @@ const RAISE_FRAMES: u32 = 8;
 const LOWER_FRAMES: u32 = 450;
 const BOUNCE_FRAMES: u32 = 300;
 const MOST_BOUNCES: u32 = 3;
+/// A pool at this many thousandths of its budget or more is full.
+const FULL_MILLI: u64 = 900;
+/// The doublings a full pool adds to the calm asked for before a lowering.
+const FULL_CALM_SHIFT: u32 = 2;
 
 impl Default for Pressure {
     fn default() -> Self {
@@ -395,13 +404,14 @@ impl Pressure {
             return None;
         }
         self.hot = 0;
-        if s.pool_milli >= 900 || (s.card_over && self.level <= CARD_OVER_MOST) {
-            // Full but taking what it asks: hold.
+        if s.card_over && self.level <= CARD_OVER_MOST {
+            // The card past its target, already thinned for it: hold.
             self.calm = 0;
             return None;
         }
         self.calm += 1;
-        if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
+        let full = if s.pool_milli >= FULL_MILLI { FULL_CALM_SHIFT } else { 0 };
+        if self.level > 0 && self.calm >= LOWER_FRAMES << (self.bounces + full) {
             self.calm = 0;
             self.level -= 1;
             self.since_lower = 0;
@@ -1092,8 +1102,6 @@ mod tests {
         assert_eq!(run(&mut p, PRESSED, RAISE_FRAMES * MOST_PRESSURE), [1, 2, 3, 4]);
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        // A full pool that takes what it asks for holds the level.
-        assert!(run(&mut p, Sample { refused: 0, pool_milli: 990, card_over: false }, 10_000).is_empty());
         assert_eq!(run(&mut p, CALM, LOWER_FRAMES - 1), Vec::<u32>::new());
         assert_eq!(run(&mut p, CALM, 1), [3]);
         // The card past its target presses as refusals do.
@@ -1144,5 +1152,25 @@ mod tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+
+    #[test]
+    fn a_full_pool_taking_what_it_asks_lowers_after_a_longer_calm() {
+        const FULL: Sample = Sample { refused: 0, pool_milli: 999, card_over: false };
+        let full_calm = LOWER_FRAMES << FULL_CALM_SHIFT;
+        let mut p = Pressure::default();
+        run(&mut p, PRESSED, RAISE_FRAMES * 3);
+        assert_eq!(p.level, 3);
+        // Full, as the title keeps its pool, and no refusals: the level
+        // comes down, one step each longer calm, to the title's choice.
+        assert!(run(&mut p, FULL, full_calm - 1).is_empty());
+        assert_eq!(run(&mut p, FULL, 1), [2]);
+        assert_eq!(run(&mut p, FULL, full_calm * 2), [1, 0]);
+        // Where the budget is truly short, a probe undone soon after makes
+        // the next one wait twice as long.
+        run(&mut p, PRESSED, RAISE_FRAMES);
+        assert_eq!((p.level, p.bounces), (1, 1));
+        assert!(run(&mut p, FULL, (full_calm << 1) - 1).is_empty());
+        assert_eq!(run(&mut p, FULL, 1), [0]);
     }
 }

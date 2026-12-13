@@ -2269,34 +2269,31 @@ const HOOKS: &[Hooks] = &[Hooks {
             director_override_at: 0xE9,
         },
     }),
-    // From VODKA (skuza-oss/vodka, GPL-3.0-or-later), for this build.
     population: Some(Population {
-        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
-        ped_desired_scale: Function {
+        // Not a leaf: sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_count: Function {
             rva: 0x4_0580,
             entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
             rip_relative: &[],
         },
-        // vmovss xmm0, [rip+disp32]: a leaf returning the multiplier.
-        ped_density: Function {
+        // The four others are leaves of one instruction and a return:
+        // vmovss xmm0, [rip+disp32], the value the title keeps.
+        ped_ambient: Function {
             rva: 0x4ED_4F00,
             entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01],
             rip_relative: &[4],
         },
-        // vmovss xmm0, [rip+disp32].
-        ped_scenario_density: Function {
+        ped_scenario: Function {
             rva: 0xE_9F40,
             entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
             rip_relative: &[4],
         },
-        // vmovss xmm0, [rip+disp32].
-        vehicle_density: Function {
+        road_vehicles: Function {
             rva: 0x513_F300,
             entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05],
             rip_relative: &[4],
         },
-        // vmovss xmm0, [rip+disp32].
-        vehicle_parked_density: Function {
+        parked_vehicles: Function {
             rva: 0x4F5_66A0,
             entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
             rip_relative: &[4],
@@ -2304,23 +2301,21 @@ const HOOKS: &[Hooks] = &[Hooks {
     }),
 }];
 
-/// The title's population density getters (`larp_hle::population`): each
-/// returns a multiplier in `xmm0`, which a detour scales on return, so the
-/// crowd and traffic density settings change how many people and vehicles
-/// the title spawns, live. Fewer of them is less simulation and fewer draws
-/// for the processor. From VODKA (skuza-oss/vodka, GPL-3.0-or-later).
+/// The functions the title asks how dense its population should be, each
+/// answering a factor in `xmm0` (`larp_hle::population`, the crowd and
+/// traffic density settings).
 #[derive(Debug, Clone, Copy)]
 pub struct Population {
-    /// `CPedPopulation`'s desired active ped count fraction (0 to 1).
-    pub ped_desired_scale: Function,
-    /// `CPedPopulation`'s ambient and zone ped density multiplier (a leaf).
-    pub ped_density: Function,
-    /// `CPedPopulation`'s scenario cluster ped density multiplier (a leaf).
-    pub ped_scenario_density: Function,
-    /// `CVehiclePopulation`'s road vehicle density multiplier (a leaf).
-    pub vehicle_density: Function,
-    /// `CVehiclePopulation`'s parked vehicle density multiplier (a leaf).
-    pub vehicle_parked_density: Function,
+    /// The share of the people pool to fill, 0 to 1.
+    pub ped_count: Function,
+    /// Ambient people, by zone.
+    pub ped_ambient: Function,
+    /// People placed by scenarios.
+    pub ped_scenario: Function,
+    /// Vehicles on the roads.
+    pub road_vehicles: Function,
+    /// Parked vehicles.
+    pub parked_vehicles: Function,
 }
 
 /// Byte offsets of fields inside the title's view-state object.
