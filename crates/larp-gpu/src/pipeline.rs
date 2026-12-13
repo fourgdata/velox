@@ -158,7 +158,7 @@ pub(crate) struct Translated {
 /// it again only when it is made, and the shader cache on disk has it.
 ///
 /// Velox: lets go of the code of some 19,000 translations (0.7 GB of RAM in
-/// one run of Juan's) after warm-up, the idea from VODKA (skuza-oss/vodka,
+/// one run) after warm-up, the idea from VODKA (skuza-oss/vodka,
 /// GPL-3.0-or-later), whose `shed_dxil` comes from DarlingLucia's `03ad2d8`.
 enum Code {
     /// Still in `host.dxil` (made here and not kept: the tests', a variant's).
