@@ -57,8 +57,12 @@ against that baseline with `tools/frame-report/frame_report.py`.
   RAM in use for the whole session (gigabytes on a large cache). Velox gives
   them back to Windows' standby list once in the first ten minutes; the
   driver gets them back at once if it reads them again
-  (`LARP_DRIVER_CACHE_TRIM=0` turns it off). `logs\play.log` says how much
-  was given back and where the rest of the process's memory lies.
+  (`LARP_DRIVER_CACHE_TRIM=0` turns it off). Once the game is in play,
+  Velox also lets go of the translated shader code it held for every
+  shader (some 0.7 GB): a pipeline made later reads its shaders' code back
+  from the shader cache on disk (`LARP_SHED_DXIL=0` keeps it all).
+  `logs\play.log` says how much was given back and where the rest of the
+  process's memory lies.
 - **A complete package:** each release carries the Direct3D 12 Agility SDK,
   NVIDIA DLSS (super resolution, ray reconstruction, frame generation) and the
   Visual C++ runtime, checked against pinned hashes when it is built.
@@ -101,10 +105,11 @@ cargo build --locked --release -p larp
 Velox is based on LarpCity by its contributors, which is itself based on
 CNF's original `larp`. The `clzero` patch, the crowd and traffic density
 settings, the E-core placement of storage decompression, the denormal
-float mode and the shader cache trimmer are adapted from
-[VODKA](https://github.com/skuza-oss/vodka) by skuza and its contributors
-(GPL-3.0-or-later), the first after LarpCity pull request #4648 and the last
-from GIMZZY's larp fixes v3.0.0. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
+float mode, the shader cache trimmer and letting go of shader code after
+warm-up are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
+skuza and its contributors (GPL-3.0-or-later), the first after LarpCity pull
+request #4648, the trimmer from GIMZZY's larp fixes v3.0.0 and the last
+from DarlingLucia's `03ad2d8`. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
 is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
 Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).

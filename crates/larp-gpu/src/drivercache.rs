@@ -14,9 +14,24 @@
 //! version comes from GIMZZY's larp fixes v3.0.0 (GPL-3.0-or-later). Velox
 //! looks for ten minutes instead of five (a first start makes pipelines for
 //! longer) and says the process's working set before and after each trim.
+//!
+//! The same thread lets go of the translations' shader code once the title
+//! is in play (`crate::pipeline::shed_code`, `LARP_SHED_DXIL=0` off), at
+//! each look from the second on, and logs where the process's memory lies
+//! at the fifth and the last.
 
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Bytes of the title's `XMemAllocDefault` blocks, which come from the
+/// process's own allocator (mimalloc) as ours do: told by `larp-hle`.
+static TITLE_HEAP: OnceLock<fn() -> usize> = OnceLock::new();
+
+/// Where the memory lines read the bytes of the title's blocks in our
+/// allocator from (`larp-hle`'s `xmem`).
+pub fn title_heap_from(bytes: fn() -> usize) {
+    let _ = TITLE_HEAP.set(bytes);
+}
 
 /// Looks for views, then the thread ends.
 const LOOKS: u32 = 10;
@@ -44,12 +59,14 @@ fn is_driver_cache(path: &str) -> bool {
 pub(crate) fn start() {
     static STARTED: Once = Once::new();
     STARTED.call_once(|| {
-        let Some((every, trim)) = switch() else {
+        let views = switch();
+        if views.is_none() && !crate::pipeline::shed_wanted() {
             return;
-        };
+        }
+        let every = views.map_or(60, |(every, _)| every);
         if let Err(error) = std::thread::Builder::new()
             .name("larp-driver-cache".into())
-            .spawn(move || run(every, trim))
+            .spawn(move || run(every, views.map(|(_, trim)| trim)))
         {
             tracing::warn!(%error, "could not start the driver cache trimmer");
         }
@@ -63,7 +80,9 @@ struct CacheView {
     path: String,
 }
 
-fn run(every: u64, trim: bool) {
+/// `views`: whether the driver's cache views are taken out (`Some(false)`
+/// only says what is mapped, `None` leaves them alone).
+fn run(every: u64, views: Option<bool>) {
     use windows::Win32::System::Threading::{
         GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_IDLE,
     };
@@ -76,6 +95,22 @@ fn run(every: u64, trim: bool) {
     let mut done: Vec<CacheView> = Vec::new();
     for look in 1..=LOOKS {
         std::thread::sleep(Duration::from_secs(every));
+        if look >= 2 {
+            let before = working_set();
+            if crate::pipeline::shed_code_in_play() {
+                tracing::info!(
+                    "shader code let go: the process's working set {} MB, {} MB after",
+                    before >> 20,
+                    working_set() >> 20
+                );
+            }
+        }
+        if look == 5 || look == LOOKS {
+            memory_map_now();
+        }
+        let Some(trim) = views else {
+            continue;
+        };
         let t0 = Instant::now();
         let views = find();
         done.retain(|view| views.contains(view));
@@ -133,11 +168,6 @@ fn run(every: u64, trim: bool) {
             mb(set_after),
             t0.elapsed().as_millis(),
         );
-        // Where the process's memory lies, twice a run (a walk of the address
-        // space, sampled every 64 KiB, on this idle thread).
-        if look == 5 || look == LOOKS {
-            memory_map_now();
-        }
     }
 }
 
@@ -361,14 +391,21 @@ fn take_out(view: &CacheView) -> u64 {
 /// Where the process's memory lies, in a release build too: what the shader
 /// table keeps, then the memory map of the diagnostics build
 /// (`crate::copystat`, which a release build leaves out), at info.
+/// Where the process's memory lies, twice a run (a walk of the address
+/// space, sampled every 64 KiB, on this idle thread).
 fn memory_map_now() {
     let kept = crate::pipeline::kept();
+    let title = TITLE_HEAP.get().map_or(0, |bytes| bytes());
     tracing::info!(
-        "memory kept by the shader table: {} shader containers {} MB, {} translations {} MB",
+        "memory kept by the shader table: {} shader containers {} MB, {} translations with their code held {} MB; \
+         the process's working set {} MB; the title's blocks in our allocator (XMemAllocDefault, inside its 1 GB \
+         arenas) {} MB",
         kept[0],
         kept[1] >> 20,
         kept[2],
         kept[3] >> 20,
+        working_set() >> 20,
+        title >> 20,
     );
     log_memory_map();
 }

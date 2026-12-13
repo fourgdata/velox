@@ -46,6 +46,11 @@ pub fn use_shader_cache(dir: PathBuf) {
     }
 }
 
+/// Whether translations go through the shader cache on disk.
+pub(crate) fn on() -> bool {
+    CACHE.get().is_some()
+}
+
 /// Flushes any pending async shader cache writes to disk.
 pub(crate) fn end() {
     if let Some(cache) = CACHE.get() {

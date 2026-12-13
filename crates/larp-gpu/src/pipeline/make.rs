@@ -2218,6 +2218,13 @@ pub fn input_given_at() -> Option<Instant> {
 /// its creations from then are in play.
 static PHASES_DONE: AtomicBool = AtomicBool::new(false);
 
+/// The title is in play ([`PHASES_DONE`]), past the start's burst and with
+/// no pipeline queued: when the shader code may be let go
+/// (`super::shed_code`).
+pub(crate) fn in_play_and_idle() -> bool {
+    PHASES_DONE.load(Ordering::Relaxed) && !warming_up() && WAITING.load(Ordering::Relaxed) == 0
+}
+
 /// Whether the title stands in [`wait_until_all_made`] (its watchdog is
 /// fed meanwhile, [`feeder`]).
 static AT_PHASES: AtomicBool = AtomicBool::new(false);

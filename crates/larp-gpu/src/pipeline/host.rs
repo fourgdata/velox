@@ -556,6 +556,12 @@ impl Stage {
         if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
             .expect("host pipelines are made from translated shaders")
     }
+
+    /// Its host code, held or read back from the shader cache once let go
+    /// (`Translated::code`).
+    fn code(&self) -> Option<Arc<[u8]>> {
+        self.translated().code(&self.shader.container, &self.shader.blake3, self.quad)
+    }
 }
 
 fn should_retry_without_replacement(device_healthy: bool, any_replaced: bool) -> bool {
@@ -988,21 +994,21 @@ impl HostPipeline {
                 return Err(BuildOutcome::Refused);
             }
         };
+        // Each stage's code, for this pipeline's making: held, or read back
+        // from the shader cache once let go after warm-up.
+        let Some(codes) = bound.iter().map(Stage::code).collect::<Option<Vec<Arc<[u8]>>>>() else {
+            refuse("a stage's shader code could not be read back", shaders);
+            return Err(BuildOutcome::Refused);
+        };
         let code = |i: usize| {
-            bound.get(i).map_or(
-                D3D12_SHADER_BYTECODE::default(),
-                |s| {
-                    let t = s.translated();
-                    D3D12_SHADER_BYTECODE {
-                        pShaderBytecode: t.host.dxil.as_ptr().cast(),
-                        BytecodeLength: t.host.dxil.len(),
-                    }
-                },
-            )
+            codes.get(i).map_or(D3D12_SHADER_BYTECODE::default(), |c| D3D12_SHADER_BYTECODE {
+                pShaderBytecode: c.as_ptr().cast(),
+                BytecodeLength: c.len(),
+            })
         };
         // The same code as bytes for the pipeline's name on disk, borrowed
         // (a stage's DXIL runs to hundreds of kilobytes).
-        let dxil = |i: usize| code_slice(bound.get(i).map(Stage::translated));
+        let dxil = |i: usize| code_slice(codes.get(i));
         if is_compute {
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 // SAFETY: a borrowed pointer the description never releases.
@@ -1122,9 +1128,8 @@ impl HostPipeline {
         // fall back on what `draw` does for rectangles.
         let mut rect_gs = None;
         if g.topology.0 == RECTANGLES {
-            let ps = bound.get(1).map(Stage::translated);
-            let vs = &bound[0].translated().host.dxil;
-            match larp_shader::emit::rect_list_gs(vs, ps.map(|t| &t.host.dxil[..])) {
+            let ps = codes.get(1).map(|c| &c[..]);
+            match larp_shader::emit::rect_list_gs(&codes[0], ps) {
                 Ok(gs) => rect_gs = Some(gs),
                 Err(e) => tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back"),
             }
@@ -1511,11 +1516,10 @@ fn mesh_pipeline(
     }
 }
 
-/// The bytes of a stage's shader code, borrowed from its translation (none
-/// for an absent stage): what [`HostPipeline::new`]'s `code` points the
-/// description at.
-fn code_slice(t: Option<&Translated>) -> &[u8] {
-    t.map_or(&[], |t| &t.host.dxil[..])
+/// The bytes of a stage's shader code (none for an absent stage): what
+/// [`HostPipeline::new`]'s `code` points the description at.
+fn code_slice(code: Option<&Arc<[u8]>>) -> &[u8] {
+    code.map_or(&[], |c| &c[..])
 }
 
 /// Root-descriptor flags for a non-tabled root parameter:
@@ -1986,6 +1990,7 @@ mod replacement_fallback_tests {
             diag: None,
             threads: None,
             replaced,
+            code: super::super::in_host(),
         }
     }
 
@@ -2009,6 +2014,18 @@ mod replacement_fallback_tests {
             super::super::quad_mask_source(&vertex, true).unwrap().host.dxil,
             fallback_dxil
         );
+    }
+
+    #[test]
+    fn shader_code_is_held_once_kept_and_refused_when_not_given_back() {
+        let mut t = translated(HwStage::Vs, vec![1, 2, 3], 0, false);
+        assert_eq!(t.code(&[], &[0; 32], false).as_deref(), Some(&[1u8, 2, 3][..]));
+        t.keep_code();
+        assert!(t.host.dxil.is_empty());
+        assert_eq!(t.code(&[], &[0; 32], false).as_deref(), Some(&[1u8, 2, 3][..]));
+        // Let go: an empty container reads back nothing, so the code is refused.
+        *t.code.get_mut().unwrap() = super::super::Code::Shed { len: 3, hash: *blake3::hash(&[1, 2, 3]).as_bytes() };
+        assert!(t.code(&[], &[0; 32], false).is_none());
     }
 
     #[test]
