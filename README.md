@@ -112,13 +112,7 @@ cargo build --locked --release -p larp
 ## Credits and license
 
 Velox is based on LarpCity by its contributors, which is itself based on
-CNF's original `larp`. The `clzero` patch, the crowd and traffic density
-settings, the E-core placement of storage decompression, the denormal
-float mode, the shader cache trimmer and letting go of shader code after
-warm-up are adapted from [VODKA](https://github.com/skuza-oss/vodka) by
-skuza and its contributors (GPL-3.0-or-later), the first after LarpCity pull
-request #4648, the trimmer from GIMZZY's larp fixes v3.0.0 and the last
-from DarlingLucia's `03ad2d8`. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
+CNF's original `larp`. The streamed-memory back-off is LarpCity's (#3746). NVIDIA DLSS
 is NVIDIA's (`bin\dlss\LICENSE.txt`); the Direct3D 12 Agility SDK and the
 Visual C++ runtime are Microsoft's, redistributed under their terms. All of LarpCity's documentation is kept in `docs/`,
 and LarpCity's own README is in [docs/larpcity-README.md](docs/larpcity-README.md).
