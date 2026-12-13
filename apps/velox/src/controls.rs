@@ -7,11 +7,21 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-/// The layout. The names are the pad buttons each key presses (`sprint` is
-/// A, `jump` is X, `reload` is B, `enter_vehicle` is Y, `crouch` is the left
-/// stick click, `look_behind` the right one); `profile = custom` keeps the
-/// engine from replacing it with one of its presets.
+/// The layout: the engine's Classic PC one (Shift runs, Space jumps, Ctrl
+/// crouches, F and E enter vehicles and interact), which it fills in from
+/// `profile = classic` at the next start.
 pub const LAYOUT: &str = "\
+; Velox mouse & keyboard controls (editable live in F10 -> Controls).
+; Classic PC layout: Shift runs, Space jumps, Ctrl crouches, F / E enter vehicles and interact.
+; The game fills in every key of the layout on its next start.
+profile = classic
+keyboard_driving = 1
+";
+
+/// The layout the 0.6.0 launcher wrote. Its keys pressed the wrong pad
+/// buttons for the game's own scheme (Shift jumped, Ctrl ran);
+/// [`write_if_missing`] replaces it where it is still as written.
+const LAYOUT_0_6_0: &str = "\
 ; Velox's mouse & keyboard layout (editable live in F10 -> Controls).
 ; F10 -> Controls can switch to Classic PC or Modern PC; any rebind is saved here.
 ; Delete this file to have the launcher write this layout again.
@@ -76,17 +86,21 @@ wheel_radial_panels = 1
 
 /// Writes [`LAYOUT`] as `root\controls.ini` when no `controls.ini` is where
 /// the engine looks for one (the Velox folder, the title's data folder,
-/// `bin`). True if it wrote the file.
+/// `bin`), or where the Velox folder's is [`LAYOUT_0_6_0`] unchanged. True
+/// if it wrote the file.
 pub fn write_if_missing(root: &Path) -> io::Result<bool> {
+    let own = root.join("controls.ini");
+    let written_by_0_6_0 =
+        fs::read_to_string(&own).is_ok_and(|text| text.replace("\r\n", "\n") == LAYOUT_0_6_0);
     let existing = [
-        root.join("controls.ini"),
+        own.clone(),
         root.join("data").join("7952987A").join("controls.ini"),
         root.join("bin").join("controls.ini"),
     ];
-    if existing.iter().any(|p| p.exists()) {
+    if !written_by_0_6_0 && existing.iter().any(|p| p.exists()) {
         return Ok(false);
     }
-    fs::write(root.join("controls.ini"), LAYOUT.replace('\n', "\r\n"))?;
+    fs::write(own, LAYOUT.replace('\n', "\r\n"))?;
     Ok(true)
 }
 
@@ -139,66 +153,30 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_is_custom_and_binds_each_key_once() {
+    fn the_0_6_0_layout_is_replaced_unless_it_was_edited() {
+        let dir = folder("old");
+        let file = dir.join("controls.ini");
+        fs::write(&file, LAYOUT_0_6_0.replace('\n', "\r\n")).unwrap();
+        assert!(write_if_missing(&dir).unwrap());
+        assert_eq!(
+            fs::read_to_string(&file).unwrap().replace("\r\n", "\n"),
+            LAYOUT
+        );
+        // Edited in F10 since: the player's own.
+        let edited = LAYOUT_0_6_0.replace("headlights = H", "headlights = L");
+        fs::write(&file, &edited).unwrap();
+        assert!(!write_if_missing(&dir).unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_layout_is_classic_with_no_binding_of_its_own() {
         let entries = entries();
-        let get = |k: &str| {
-            entries
-                .iter()
-                .find(|(n, _)| n == k)
-                .map(|(_, v)| v.as_str())
-        };
-        assert_eq!(get("profile"), Some("custom"));
-        assert_eq!(get("sprint"), Some("SHIFT"));
-        assert_eq!(get("jump"), Some("SPACE, X"));
-        // Each name once.
-        let mut names: Vec<_> = entries.iter().map(|(n, _)| n.as_str()).collect();
-        names.sort_unstable();
-        let all = names.len();
-        names.dedup();
-        assert_eq!(names.len(), all);
-        // A key presses one button on foot: Space is also the handbrake,
-        // which only acts at the wheel.
-        let on_foot = [
-            "move_up",
-            "move_down",
-            "move_left",
-            "move_right",
-            "sprint",
-            "confirm",
-            "jump",
-            "reload",
-            "cancel",
-            "enter_vehicle",
-            "interact",
-            "weapon_wheel",
-            "cover",
-            "crouch",
-            "look_behind",
-            "focus",
-            "menu",
-            "view",
-            "dpad_up",
-            "dpad_down",
-            "dpad_left",
-            "dpad_right",
-            "right_stick_mouse",
-            "right_stick_up",
-            "right_stick_down",
-            "right_stick_left",
-            "right_stick_right",
-        ];
-        let mut keys: Vec<String> = on_foot
-            .iter()
-            .flat_map(|n| {
-                get(n)
-                    .unwrap_or_else(|| panic!("{n}"))
-                    .split(',')
-                    .map(|k| k.trim().to_owned())
-            })
-            .collect();
-        keys.sort_unstable();
-        let all = keys.len();
-        keys.dedup();
-        assert_eq!(keys.len(), all, "a key bound twice on foot");
+        let names: Vec<_> = entries.iter().map(|(n, _)| n.as_str()).collect();
+        // The engine fills in the whole Classic PC preset only when the
+        // file names no binding.
+        assert_eq!(names, ["profile", "keyboard_driving"]);
+        assert_eq!(entries[0].1, "classic");
     }
 }
