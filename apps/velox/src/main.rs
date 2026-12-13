@@ -4,6 +4,7 @@
 
 mod builds;
 mod config;
+mod controls;
 mod launch;
 mod logs;
 mod setup;

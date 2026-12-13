@@ -89,6 +89,8 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let log = logs.join("play.log");
+    crate::controls::write_if_missing(root)
+        .map_err(|e| format!("{}: {e}", root.join("controls.ini").display()))?;
 
     let mut cmd = Command::new(&exe);
     // Only these variables: none taken over from the launcher's own.
