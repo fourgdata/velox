@@ -13,6 +13,11 @@ on:
         description: 'Release tag to publish both builds under (as velox-0.1.0); empty for artifacts only'
         required: false
         default: ''
+      draft:
+        description: 'Publish the release as a draft (private to the repository) for a test before it goes out'
+        type: boolean
+        required: false
+        default: false
   push:
     tags: ['velox-*']
 
@@ -172,6 +177,8 @@ jobs:
           cd builds
           for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
           ls -la
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" \
+          draft=""
+          if [ "${{ inputs.draft }}" = "true" ]; then draft="--draft --prerelease"; fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" $draft \
             --notes "Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play; ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
             ./*.zip
