@@ -269,32 +269,43 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
         match entry_hash.cmp(&hash) {
             std::cmp::Ordering::Less => lo = mid + 1,
             std::cmp::Ordering::Greater => hi = mid,
-            std::cmp::Ordering::Equal => {
-                // SAFETY: each pointer is checked before it is read through.
-                unsafe {
-                    let comp = ((entry + 8) as *const u64).read_unaligned();
-                    if !ptr_ok(comp) {
-                        return false;
-                    }
-                    let vtbl = (comp as *const u64).read_unaligned();
-                    if !ptr_ok(vtbl)
-                        || ((vtbl + 0x28) as *const u64).read_unaligned()
-                            != (base + HUD_STD_STATE_VFN) as u64
-                    {
-                        return false;
-                    }
-                    if ((comp + 0x3a) as *const u8).read() != 2
-                        || ((comp + 0x38) as *const u16).read_unaligned() != 0
-                    {
-                        return false;
-                    }
-                    let vis = ((comp + 0x34) as *const u32).read_unaligned();
-                    return (vis & 2) != 0 || (vis & 1) == 0;
-                }
-            }
+            // SAFETY: `entry` is one of the table's entries.
+            std::cmp::Ordering::Equal => return unsafe { hud_entry_visible(base, entry) },
         }
     }
     false
+}
+
+/// Whether the HUD table entry at `entry` is a standard component that is shown.
+unsafe fn hud_entry_visible(base: usize, entry: u64) -> bool {
+    // SAFETY: each pointer is checked before it is read through.
+    unsafe {
+        let comp = ((entry + 8) as *const u64).read_unaligned();
+        if !ptr_ok(comp) {
+            return false;
+        }
+        let vtbl = (comp as *const u64).read_unaligned();
+        if !ptr_ok(vtbl) || ((vtbl + 0x28) as *const u64).read_unaligned() != (base + HUD_STD_STATE_VFN) as u64 {
+            return false;
+        }
+        if ((comp + 0x3a) as *const u8).read() != 2 || ((comp + 0x38) as *const u16).read_unaligned() != 0 {
+            return false;
+        }
+        let vis = ((comp + 0x34) as *const u32).read_unaligned();
+        (vis & 2) != 0 || (vis & 1) == 0
+    }
+}
+
+/// The title is in a menu or paused, or has no player yet.
+unsafe fn hud_paused(base: usize) -> bool {
+    // SAFETY: the caller's base is the known build; the RVAs lie in its `.data`.
+    unsafe {
+        *((base + UI_FRONTEND_ACTIVE) as *const u8) != 0
+            || *((base + USER_PAUSE) as *const u8) != 0
+            || *((base + MENU_PAUSE) as *const u8) != 0
+            || *((base + SYS_PAUSE) as *const u8) != 0
+            || ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0
+    }
 }
 
 /// The HUD table, when it is there: `(entries, count)`.
@@ -327,12 +338,7 @@ pub fn is_radial_wheel_active() -> bool {
     }
     // SAFETY: `IMAGE_BASE` is set only for the known build; the RVAs lie in its `.data`.
     unsafe {
-        if *((base + UI_FRONTEND_ACTIVE) as *const u8) != 0
-            || *((base + USER_PAUSE) as *const u8) != 0
-            || *((base + MENU_PAUSE) as *const u8) != 0
-            || *((base + SYS_PAUSE) as *const u8) != 0
-            || ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0
-        {
+        if hud_paused(base) {
             return false;
         }
         if let Some((entries, count)) = hud_table(base) {
@@ -345,6 +351,142 @@ pub fn is_radial_wheel_active() -> bool {
         }
     }
     false
+}
+
+/// HUD components of the stick puzzles (the car door's lock, ...): while one is
+/// shown the mouse places the right stick, as a held `right_stick_drag` key does,
+/// instead of turning the camera. `LARP_PUZZLE_HUD` names more (comma-separated
+/// hashes such as `0x1234abcd`, or names); `LARP_HUD_LOG=1` logs the components
+/// the title shows and hides, to find a puzzle's.
+const PUZZLE_HUDS: &[u32] = &[];
+static PUZZLE_HUD_EXTRA: LazyLock<Vec<u32>> =
+    LazyLock::new(|| parse_hud_list(std::env::var("LARP_PUZZLE_HUD").ok().as_deref().unwrap_or("")));
+static HUD_LOG: LazyLock<bool> = LazyLock::new(|| {
+    std::env::var("LARP_HUD_LOG")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+});
+/// A puzzle's HUD component was shown at the last check.
+static PUZZLE_SHOWN: AtomicBool = AtomicBool::new(false);
+/// When the HUD was last checked (µs since [`START`]).
+static HUD_CHECKED_US: AtomicU64 = AtomicU64::new(0);
+const HUD_CHECK_US: u64 = 50_000;
+/// What the HUD log saw last: the table's hashes with whether each was shown,
+/// and whether the look camera was asked for.
+static HUD_SEEN: Mutex<(Vec<(u32, bool)>, bool)> = Mutex::new((Vec::new(), false));
+
+/// Names the HUD log prints beside a hash, where one is known or guessed.
+const HUD_NAMES: &[&str] = &[
+    "hud_quick_select", "pause_menu", "shop_menu", "hud_minimap", "minimap", "hud_radar", "radar",
+    "hud_reticle", "reticle", "hud_help_text", "help_text", "hud_subtitles", "subtitles", "hud_wanted",
+    "hud_weapon", "hud_ammo", "hud_phone", "phone", "hud_notifications", "notifications", "hud_prompts",
+    "prompts", "hud_lockpick", "lockpick", "lock_pick", "hud_lock_pick", "minigame", "hud_minigame",
+    "minigames", "slim_jim", "hud_slim_jim", "slimjim", "hud_vehicle_entry", "vehicle_entry",
+    "hud_car_theft", "car_theft", "hud_break_in", "break_in", "hud_hotwire", "hotwire", "hud_meter",
+    "hud_progress", "hud_stick", "hud_analog", "hud_interaction", "interaction", "hud_context",
+    "hud_big_message", "big_message", "hud_map", "map", "hud_cash", "hud_health",
+];
+
+fn hud_name(hash: u32) -> &'static str {
+    HUD_NAMES.iter().copied().find(|n| crate::namehash::joaat(n) == hash).unwrap_or("")
+}
+
+/// `LARP_PUZZLE_HUD`: hashes (`0x1234abcd` or 8 hex digits) and names.
+fn parse_hud_list(text: &str) -> Vec<u32> {
+    text.split([',', ';', ' '])
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let hex = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X"));
+            match hex.or((t.len() == 8).then_some(t)).and_then(|h| u32::from_str_radix(h, 16).ok()) {
+                Some(hash) => hash,
+                None => crate::namehash::joaat(t),
+            }
+        })
+        .collect()
+}
+
+/// Whether a stick puzzle's HUD component is on screen (checked by
+/// [`refresh_hud_watch`] on the input poll).
+pub fn puzzle_on_screen() -> bool {
+    PUZZLE_SHOWN.load(Ordering::Relaxed)
+}
+
+/// Checks the HUD for a puzzle and, with `LARP_HUD_LOG=1`, logs what changed
+/// (at most every [`HUD_CHECK_US`]). Called from the 8 ms input poll.
+pub fn refresh_hud_watch() {
+    let log = *HUD_LOG;
+    if PUZZLE_HUDS.is_empty() && PUZZLE_HUD_EXTRA.is_empty() && !log {
+        return;
+    }
+    let now = now_us();
+    if now.saturating_sub(HUD_CHECKED_US.load(Ordering::Relaxed)) < HUD_CHECK_US {
+        return;
+    }
+    HUD_CHECKED_US.store(now, Ordering::Relaxed);
+    let base = hud_query_base();
+    if base == 0 {
+        PUZZLE_SHOWN.store(false, Ordering::Relaxed);
+        return;
+    }
+    // SAFETY: `IMAGE_BASE` is set only for the known build; `hud_table` checks the
+    // manager and the table before anything is read through them.
+    let shown = unsafe {
+        match hud_table(base) {
+            Some((entries, count)) if !hud_paused(base) => PUZZLE_HUDS
+                .iter()
+                .chain(PUZZLE_HUD_EXTRA.iter())
+                .any(|&hash| hud_comp_visible(base, entries, count, hash)),
+            _ => false,
+        }
+    };
+    if PUZZLE_SHOWN.swap(shown, Ordering::Relaxed) != shown {
+        tracing::info!(shown, "mouse: a stick puzzle's HUD is {}", if shown { "shown: the mouse places the right stick" } else { "gone" });
+    }
+    if log {
+        // SAFETY: as above.
+        unsafe { log_hud_changes(base, now) };
+    }
+}
+
+/// `LARP_HUD_LOG=1`: one line per HUD component the title adds, removes, shows
+/// or hides, and when the look camera stops or starts being asked for.
+unsafe fn log_hud_changes(base: usize, now: u64) {
+    let last = LAST_LOOK_US.load(Ordering::Relaxed);
+    let look = last != 0 && now.saturating_sub(last) < LIVE_US;
+    // SAFETY: the caller's promise; every entry lies inside the checked table.
+    let table: Vec<(u32, bool)> = unsafe {
+        match hud_table(base) {
+            Some((entries, count)) => (0..count)
+                .map(|i| {
+                    let entry = entries + (i * 16) as u64;
+                    ((entry as *const u32).read_unaligned(), hud_entry_visible(base, entry))
+                })
+                .collect(),
+            None => Vec::new(),
+        }
+    };
+    let mut seen = HUD_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let (old, old_look) = &mut *seen;
+    if *old_look != look {
+        tracing::info!(look, "hud log: the title {} the look camera", if look { "asks for" } else { "stopped asking for" });
+        *old_look = look;
+    }
+    for &(hash, visible) in &table {
+        let name = hud_name(hash);
+        match old.iter().find(|(h, _)| *h == hash) {
+            None => tracing::info!(hash = format_args!("{hash:#010x}"), name, visible, "hud log: added"),
+            Some(&(_, was)) if was != visible => {
+                tracing::info!(hash = format_args!("{hash:#010x}"), name, visible, "hud log: {}", if visible { "shown" } else { "hidden" })
+            }
+            _ => {}
+        }
+    }
+    for &(hash, _) in old.iter() {
+        if !table.iter().any(|(h, _)| *h == hash) {
+            tracing::info!(hash = format_args!("{hash:#010x}"), name = hud_name(hash), "hud log: removed");
+        }
+    }
+    *old = table;
 }
 
 /// Places the look hook when `LARP_MOUSE_CAMERA=direct` and the image is
@@ -408,6 +550,17 @@ mod tests {
         assert_eq!(super::HUD_QUICK_SELECT, 0x2c79_0e9c);
         assert_eq!(super::HUD_PAUSE_MENU, 0x01c4_6ad2);
         assert_eq!(super::HUD_SHOP_MENU, 0x4ce0_2008);
+    }
+
+    #[test]
+    fn puzzle_huds_are_named_by_hash_or_by_name() {
+        assert_eq!(
+            super::parse_hud_list("0x2c790e9c, hud_quick_select;2C790E9C  pause_menu"),
+            vec![0x2c79_0e9c, 0x2c79_0e9c, 0x2c79_0e9c, 0x01c4_6ad2]
+        );
+        assert!(super::parse_hud_list(" , ").is_empty());
+        assert_eq!(super::hud_name(0x2c79_0e9c), "hud_quick_select");
+        assert_eq!(super::hud_name(0x1234_5678), "");
     }
 
     #[test]
