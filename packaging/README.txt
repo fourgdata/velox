@@ -19,6 +19,9 @@ Open Velox.exe.
                 density (lower them if busy streets are slow), HDR.
   Play tab      PLAY. The first start after an update compiles shaders, which
                 takes 30 to 60 minutes. Let it finish once.
+  Mods tab      Velox comes without mods: download the ones you want, then add
+                their files or their .zip here (or drop them on the window).
+                Turn each mod on or off, or all of them at once.
   Builds tab    Check for updates, and switch between the normal build and the
                 profiling build (for measuring where time goes).
 
@@ -33,7 +36,9 @@ FILES
   bin\D3D12\             Direct3D 12 Agility SDK (Microsoft)
   bin\dlss\              NVIDIA DLSS, with its license
   bin\*.dll              Visual C++ runtime (Microsoft)
-  controls.example.ini   key bindings: copy it to controls.ini to change them
+  controls.ini           key bindings (Classic PC layout; F10 -> Controls)
+  controls.example.ini   every key binding, explained
+  mods\                  your mods: .asi and .dll files load at the start
   cache\                 compiled shaders (do not delete: rebuilding is slow)
   data\                  your SAVES and in-game settings (do not delete)
   logs\play.log          the last session's log
