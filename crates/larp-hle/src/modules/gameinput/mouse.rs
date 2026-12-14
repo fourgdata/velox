@@ -5172,10 +5172,11 @@ mod tests {
         };
         // Phone closed: Ctrl leans back, as before.
         assert_eq!(run(false, &ctrl), (0, -1.0));
-        // Phone open: Ctrl is B and does not lean; Shift still leans forward.
+        // Phone open: Ctrl is B and does not lean; Shift still leans forward (and is
+        // L3 at the wheel, the boost).
         assert_eq!(run(true, &ctrl), (B, 0.0));
-        assert_eq!(run(true, &[ks(0xA0)]), (0, 1.0));
-        assert_eq!(run(true, &[ks(0xA0), ks(0xA3)]), (B, 1.0));
+        assert_eq!(run(true, &[ks(0xA0)]), (LEFT_STICK, 1.0));
+        assert_eq!(run(true, &[ks(0xA0), ks(0xA3)]), (B | LEFT_STICK, 1.0));
         // Modern PC: B is R and Ctrl is L3, so Ctrl keeps leaning.
         let m = build_bindings(&HashMap::new());
         let (mut buttons, mut ly) = (0u32, -1.0f32);
