@@ -283,8 +283,10 @@ fn set_to(s: &mut State, item: Item, to: usize) {
         Item::Heap => {
             let mb = super::extra::HEAPS[to];
             let now = super::extra::asked().or(super::extra::heap().flatten());
-            if Some(mb) != now && !super::extra::set_heap(mb) {
-                s.menu.note = Some(t("look.heap.refused").to_owned());
+            if Some(mb) != now
+                && let Err(Some(note)) = super::extra::set_heap(mb)
+            {
+                s.menu.note = Some(note);
             }
         }
         Item::Start(i) => {
@@ -410,8 +412,10 @@ pub(super) fn act_on(s: &mut State, act: u32) {
                         Some(mb @ (1024 | 2048)) => mb,
                         _ => if back { 2048 } else { 1024 },
                     };
-                    if Some(to) != now && !super::extra::set_heap(to) {
-                        s.menu.note = Some(t("look.heap.refused").to_owned());
+                    if Some(to) != now
+                        && let Err(Some(note)) = super::extra::set_heap(to)
+                    {
+                        s.menu.note = Some(note);
                     }
                 }
             }
@@ -529,7 +533,7 @@ impl ListLayout {
 /// painting (at the present) needs nothing of it.
 #[derive(Clone)]
 struct View {
-    chinese: bool,
+    typography: Typography,
     title: String,
     playtime: Option<String>,
     tabs: Vec<String>,
@@ -563,8 +567,36 @@ struct Words {
     no: String,
 }
 
-fn upper(text: &str, chinese: bool) -> String {
-    if chinese { text.to_owned() } else { text.to_uppercase() }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Typography {
+    Default,
+    Russian,
+    Chinese,
+}
+
+impl Typography {
+    fn for_language(language: &str) -> Self {
+        match language {
+            "ru" => Self::Russian,
+            tag if tag.starts_with("zh") => Self::Chinese,
+            _ => Self::Default,
+        }
+    }
+
+    fn heading(self, text: &str) -> String {
+        match self {
+            Self::Default => text.to_uppercase(),
+            Self::Russian | Self::Chinese => text.to_owned(),
+        }
+    }
+
+    fn font(self, (face, px, weight): Font) -> Font {
+        match self {
+            Self::Default => (face, px, weight),
+            Self::Russian => (RUSSIAN_FACE, px, if face == BODY_FACE { weight } else { 600 }),
+            Self::Chinese => (CHINESE_FACE, px, weight),
+        }
+    }
 }
 
 /// The sizes of the new look's text: kept value, message key, scale.
@@ -598,7 +630,7 @@ fn console_name(series_s: bool) -> &'static str {
 }
 
 fn view(s: &mut State) -> View {
-    let chinese = larp_core::i18n::language().starts_with("zh");
+    let typography = Typography::for_language(larp_core::i18n::language());
     let tabs = tabs(s);
     let tab = s.menu.look.tab.min(tabs.len() - 1);
     let list = rows(&tabs[tab]);
@@ -610,7 +642,7 @@ fn view(s: &mut State) -> View {
     let mut n = 0;
     let mut pending_any = false;
     for section in &tabs[tab].sections {
-        lines.push(Line::Heading(upper(t(section.title), chinese)));
+        lines.push(Line::Heading(typography.heading(t(section.title))));
         for item in &section.items {
             if n == at {
                 picked = lines.len();
@@ -812,8 +844,22 @@ fn view(s: &mut State) -> View {
             if read.is_none() {
                 notes.push(t("look.heap.unknown").to_owned());
             }
-            if let Some(a) = super::extra::asked() {
+            match super::extra::heap_target() {
+                Some(super::extra::HeapTarget::Existing(name)) => {
+                    notes.push(larp_core::i18n::format("look.heap.existing_profile", &[&name]));
+                }
+                Some(super::extra::HeapTarget::ByPath) => notes.push(t("look.heap.by_path").to_owned()),
+                Some(super::extra::HeapTarget::Ours) | None => {}
+            }
+            if let Some(a) = super::extra::heap_set() {
                 notes.push(format!("\t{}", larp_core::i18n::format("look.heap.asked", &[&heap_name(Some(a))])));
+            }
+            match super::extra::heap_failure() {
+                Some(super::extra::HeapFailure::ExistingProfile) => notes.push(t("look.heap.failed_existing").to_owned()),
+                Some(super::extra::HeapFailure::Exit(code)) => {
+                    notes.push(larp_core::i18n::format("look.heap.failed", &[&code]));
+                }
+                None => {}
             }
             (
                 t("look.heap.label").to_owned(),
@@ -922,15 +968,15 @@ fn view(s: &mut State) -> View {
     let layout = ListLayout::new(&lines, picked, s.menu.look.scroll[tab]);
     s.menu.look.scroll[tab] = layout.scroll;
     View {
-        chinese,
+        typography,
         title: t("look.title").to_owned(),
         playtime: menu::playtime_line(s),
-        tabs: tabs.iter().map(|t_| upper(t(t_.name), chinese)).collect(),
+        tabs: tabs.iter().map(|t_| typography.heading(t(t_.name))).collect(),
         tab,
         lines,
         layout,
         picked,
-        help_title: upper(&help_title, chinese),
+        help_title: typography.heading(&help_title),
         help_text,
         options,
         choosing: s.menu.look.choosing,
@@ -943,16 +989,16 @@ fn view(s: &mut State) -> View {
         words: Words {
             options: t("look.options").to_owned(),
             buttons: [
-                (upper(t("look.foot.reset_all"), chinese), 'Y'),
-                (upper(t("look.foot.reset_default"), chinese), 'X'),
-                (upper(t("look.foot.switch_tab"), chinese), 'T'),
-                (upper(t("look.foot.select"), chinese), 'A'),
-                (upper(t("look.foot.back"), chinese), 'B'),
+                (typography.heading(t("look.foot.reset_all")), 'Y'),
+                (typography.heading(t("look.foot.reset_default")), 'X'),
+                (typography.heading(t("look.foot.switch_tab")), 'T'),
+                (typography.heading(t("look.foot.select")), 'A'),
+                (typography.heading(t("look.foot.back")), 'B'),
             ],
-            reset_title: upper(t("look.reset.title"), chinese),
+            reset_title: typography.heading(t("look.reset.title")),
             reset_text: t("look.reset.text").to_owned(),
-            yes: upper(t("look.reset.yes"), chinese),
-            no: upper(t("look.reset.no"), chinese),
+            yes: typography.heading(t("look.reset.yes")),
+            no: typography.heading(t("look.reset.no")),
         },
     }
 }
@@ -1013,8 +1059,7 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
                 Some((_, v)) => *v,
                 None => pick.map_or(0.5, |i| opt.def.choices[i].value),
             };
-            let side = |x: u32| (((x as f64 * r) / 16.0).round() as u32 * 16).max(16);
-            Some((side(w), side(h)))
+            Some(upscaler_size((w, h), r))
         }
         _ => None,
     };
@@ -1022,6 +1067,16 @@ fn with_size(s: &State, opt: &super::Opt, pick: Option<usize>, text: String) -> 
         Some((a, b)) => format!("{text} · {a} × {b}"),
         None => text,
     }
+}
+
+/// The render size the upscaler is given for an output of `output` at `r`, as
+/// the menu shows it: [`larp_core::upscale::render_size`], the output size at
+/// native, else on the title's grid and never past the output. The nearest
+/// grid line can be past it, and the menu must not show more than the
+/// upscaler gets.
+fn upscaler_size(output: (u32, u32), r: f64) -> (u32, u32) {
+    let (w, h) = larp_core::upscale::render_size(output.0 as i32, output.1 as i32, r);
+    (w as u32, h as u32)
 }
 
 /// Shows the menu as it stands in the new look, from the next present on.
@@ -1065,6 +1120,7 @@ const OXBLOOD: Rgb = (0x1C, 0x0A, 0x0E);
 const TITLE_FACE: &str = "Segoe UI Black";
 const HEAD_FACE: &str = "Segoe UI Semibold";
 const BODY_FACE: &str = "Segoe UI";
+const RUSSIAN_FACE: &str = "Segoe UI";
 const CHINESE_FACE: &str = "Microsoft YaHei UI";
 
 #[repr(C)]
@@ -1149,11 +1205,11 @@ struct Canvas {
     w: i32,
     h: i32,
     fonts: HashMap<Font, *mut c_void>,
-    chinese: bool,
+    typography: Typography,
 }
 
 impl Canvas {
-    fn new(w: u32, h: u32, chinese: bool) -> Option<Canvas> {
+    fn new(w: u32, h: u32, typography: Typography) -> Option<Canvas> {
         let info = BitmapInfo {
             header: BitmapInfoHeader {
                 size: size_of::<BitmapInfoHeader>() as u32,
@@ -1184,7 +1240,7 @@ impl Canvas {
             }
             let old = SelectObject(dc, bitmap);
             SetBkMode(dc, TRANSPARENT);
-            Some(Canvas { dc, bitmap, old, bits: bits.cast(), w: w as i32, h: h as i32, fonts: HashMap::new(), chinese })
+            Some(Canvas { dc, bitmap, old, bits: bits.cast(), w: w as i32, h: h as i32, fonts: HashMap::new(), typography })
         }
     }
 
@@ -1197,8 +1253,8 @@ impl Canvas {
         }
     }
 
-    fn font(&mut self, (face, px, weight): Font) -> *mut c_void {
-        let face = if self.chinese { CHINESE_FACE } else { face };
+    fn font(&mut self, font: Font) -> *mut c_void {
+        let (face, px, weight) = self.typography.font(font);
         *self.fonts.entry((face, px, weight)).or_insert_with(|| {
             let name: Vec<u16> = face.encode_utf16().chain([0]).collect();
             // SAFETY: a font of our own, deleted in `drop`.
@@ -1224,7 +1280,7 @@ impl Canvas {
         let wide: Vec<u16> = text.encode_utf16().collect();
         // Segoe UI's mixed-case middle is about three quarters of its size below the cell's
         // top; Microsoft YaHei UI's (Chinese) sits higher.
-        let top = mid - font.1 as f32 * if self.chinese { 0.70 } else { 0.76 };
+        let top = mid - font.1 as f32 * if self.typography == Typography::Chinese { 0.70 } else { 0.76 };
         // SAFETY: our DC and font; the text is ours.
         unsafe {
             SelectObject(self.dc, f);
@@ -1626,7 +1682,7 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     if w < 64 || h < 36 {
         return None;
     }
-    let mut c = Canvas::new(w, h, v.chinese)?;
+    let mut c = Canvas::new(w, h, v.typography)?;
     let k = (w as f32 / 1920.0).min(h as f32 / 1080.0);
     let geo = Geo { k, ox: (w as f32 - 1920.0 * k) / 2.0, oy: (h as f32 - 1080.0 * k) / 2.0, text: v.text };
     if v.ask_reset {
@@ -1761,7 +1817,10 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
         }
         let mid = geo.y((y0 + y1) / 2.0);
         match l {
-            Line::Heading(title) => c.text(geo.x(lx0), geo.y(y0 + 35.0), title, heading_font, RED),
+            Line::Heading(title) => {
+                let title = c.fitted(title, heading_font, geo.s(950.0 - lx0));
+                c.text(geo.x(lx0), geo.y(y0 + 35.0), &title, heading_font, RED);
+            }
             Line::Row { label, value, values, control, dim, pending } => {
                 let picked = i == v.picked;
                 let ink = if *dim && !picked { DIM } else { WHITE };
@@ -1805,7 +1864,8 @@ fn paint(v: &View, w: u32, h: u32) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     // then the text 39 a line.
     let (hx0, hx1): (f32, f32) = (1182.0, 1869.0);
     let mut hy = top;
-    c.text(geo.x(hx0), geo.y(hy + 35.0), &v.help_title, heading_font, WHITE);
+    let help_title = c.fitted(&v.help_title, heading_font, geo.s(hx1 - hx0));
+    c.text(geo.x(hx0), geo.y(hy + 35.0), &help_title, heading_font, WHITE);
     c.rect(geo.x(hx0), geo.y(hy + 63.0), geo.x(hx1), geo.y(hy + 63.0) + 2.0 * line_t, RED, 1.0, true);
     hy += 109.0;
     let step = 39.0;
@@ -1877,6 +1937,19 @@ pub(super) mod tests {
         assert_eq!(untested_tab("texture_distance_hd_models"), 2);
         assert_eq!(untested_tab("object_detail_distance"), 2);
         assert_eq!(untested_tab("lighting_quality"), 0);
+    }
+
+    #[test]
+    fn the_upscaler_mode_size_is_the_one_the_upscaler_gets() {
+        // A 1920x1080 output at native: every line of the output, not the
+        // 16-line multiple past it (1088) or below it (1072).
+        assert_eq!(upscaler_size((1920, 1080), 1.0), (1920, 1080));
+        assert_eq!(upscaler_size((1920, 1080), 0.5), (960, 544));
+        assert_eq!(upscaler_size((1920, 1080), 2.0 / 3.0), (1280, 720));
+        // Past the lighting's 4096 pixels a side the scale is held, as the
+        // render size holds it.
+        assert_eq!(upscaler_size((5120, 1440), 1.0), (4096, 1152));
+        assert_eq!(upscaler_size((3840, 2160), 1.0), (3840, 2160));
     }
 
     // The input store initializes once per process. Run the named test again
@@ -2055,7 +2128,7 @@ pub(super) mod tests {
         let lines = vec![Line::Heading("H".into()), row("one", Control::Choice), row("two", Control::Switch(true))];
         View {
             layout: ListLayout::new(&lines, 1, 0.0),
-            chinese: false,
+            typography: Typography::Default,
             title: "VELOX SETTINGS".into(),
             playtime: Some("Session 0:15   Total 2:30".into()),
             tabs: (0..7).map(|i| format!("TAB NUMBER {i}")).collect(),
@@ -2081,6 +2154,181 @@ pub(super) mod tests {
                 no: "NO".into(),
             },
         }
+    }
+
+    fn russian_sample() -> View {
+        let typography = Typography::for_language("ru");
+        let lines = vec![
+            Line::Heading(typography.heading("Лимиты памяти")),
+            Line::Row {
+                label: "Лимит памяти для подгрузки".into(),
+                value: "Авто".into(),
+                values: vec!["Авто".into(), "4 ГБ".into(), "6 ГБ".into()],
+                control: Control::Choice,
+                dim: false,
+                pending: false,
+            },
+        ];
+        View {
+            layout: ListLayout::new(&lines, 1, 0.0),
+            typography,
+            title: "НАСТРОЙКИ LARPCITY".into(),
+            playtime: Some("Сеанс 0:15   Всего 2:30".into()),
+            tabs: ["Экран", "Качество", "Кадры", "Масштабирование", "Текстуры", "Память", "Интерфейс"]
+                .map(String::from)
+                .to_vec(),
+            tab: 5,
+            lines,
+            picked: 1,
+            help_title: "Лимит памяти для подгрузки".into(),
+            help_text: "Лимит памяти под подгрузку текстур и геометрии. Меньший лимит экономит видеопамять. Слишком низкий может задержать подгрузку или скрыть часть деталей.".into(),
+            options: vec![("Авто".into(), true), ("4 ГБ".into(), false), ("6 ГБ".into(), false)],
+            choosing: None,
+            notes: Vec::new(),
+            foot_note: None,
+            pad: false,
+            ask_reset: false,
+            see: 20,
+            text: 1.0,
+            words: Words {
+                options: "Варианты".into(),
+                buttons: [
+                    ("Сбросить всё", 'Y'),
+                    ("Сбросить", 'X'),
+                    ("Сменить вкладку", 'T'),
+                    ("Выбрать", 'A'),
+                    ("Назад", 'B'),
+                ]
+                .map(|(w, k)| (w.to_owned(), k)),
+                reset_title: "Сбросить настройки по умолчанию?".into(),
+                reset_text: "Все настройки на этой вкладке будут сброшены к значениям по умолчанию.".into(),
+                yes: "Да".into(),
+                no: "Нет".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn russian_typography_paints_cyrillic() {
+        let heading = (HEAD_FACE, 24, 400);
+        let title = (TITLE_FACE, 37, 400);
+        let body = (BODY_FACE, 20, 400);
+        let ru = Typography::for_language("ru");
+        assert_eq!(ru, Typography::Russian);
+        assert_eq!(ru.heading("Ёмкость"), "Ёмкость");
+        assert_eq!(ru.font(title), (RUSSIAN_FACE, 37, 600));
+        assert_eq!(ru.font(heading), (RUSSIAN_FACE, 24, 600));
+        assert_eq!(ru.font(body), (RUSSIAN_FACE, 20, 400));
+        assert_eq!(Typography::for_language("en").heading("Settings"), "SETTINGS");
+        assert_eq!(Typography::for_language("en").font(heading), heading);
+        assert_eq!(Typography::for_language("zh-Hans").heading("显示"), "显示");
+        assert_eq!(Typography::for_language("zh-Hans").font(heading), (CHINESE_FACE, 24, 400));
+
+        let mut canvas = Canvas::new(240, 40, ru).unwrap();
+        canvas.px().fill(0);
+        let text = "Подгрузка ресурсов";
+        assert!(canvas.width(text, body) > 0.0);
+        canvas.text(0.0, 20.0, text, body, WHITE);
+        assert!(canvas.px().chunks_exact(4).any(|p| p[0] != 0));
+
+        let long_title = "Очень длинный заголовок настройки объёмного тумана и облаков в большом меню".repeat(2);
+        let fitted = canvas.fitted(&long_title, (HEAD_FACE, 35, 600), 220.0);
+        assert!(fitted.ends_with('…'));
+        assert!(canvas.width(&fitted, (HEAD_FACE, 35, 600)) <= 220.0);
+
+        let mut view = russian_sample();
+        view.help_title = long_title;
+        for scale in [1.0, 1.4] {
+            view.text = scale;
+            let (w, h, px) = paint(&view, 1280, 720).unwrap();
+            assert_eq!(px.len(), (w * h) as usize);
+            assert!(px.contains(&[255, 255, 255, 255]));
+        }
+    }
+
+    #[test]
+    fn russian_classic_labels_fit_value_column() {
+        fn unescape_json_str(s: &str, mut idx: usize) -> (String, usize) {
+            let mut out = String::new();
+            while idx < s.len() {
+                let ch = s[idx..].chars().next().unwrap();
+                idx += ch.len_utf8();
+                match ch {
+                    '"' => return (out, idx),
+                    '\\' => {
+                        let esc = s[idx..].chars().next().unwrap();
+                        idx += esc.len_utf8();
+                        match esc {
+                            '"' | '\\' | '/' => out.push(esc),
+                            'n' => out.push('\n'),
+                            'r' => out.push('\r'),
+                            't' => out.push('\t'),
+                            'u' => {
+                                if let Some(hex) = s.get(idx..idx + 4) {
+                                    idx += 4;
+                                    if let Ok(code) = u32::from_str_radix(hex, 16)
+                                        && let Some(u) = char::from_u32(code)
+                                    {
+                                        out.push(u);
+                                    }
+                                }
+                            }
+                            other => out.push(other),
+                        }
+                    }
+                    other => out.push(other),
+                }
+            }
+            (out, idx)
+        }
+
+        const CLASSIC_LABEL_LIMIT: usize = 32; // VALUE_AT (34) - LABEL_AT (2) in menu.rs
+        let ru_json = include_str!("../../../../locales/ru.json");
+        let messages_at = ru_json.find("\"messages\"").expect("messages object");
+        let mut idx = messages_at + ru_json[messages_at..].find('{').expect("{") + 1;
+        let mut labels = HashMap::new();
+        while idx < ru_json.len() {
+            let rest = &ru_json[idx..];
+            let trimmed = rest.trim_start();
+            idx += rest.len() - trimmed.len();
+            if ru_json.as_bytes().get(idx) == Some(&b'}') {
+                break;
+            }
+            if ru_json.as_bytes().get(idx) == Some(&b'"') {
+                let (key, next) = unescape_json_str(ru_json, idx + 1);
+                idx = next;
+                let after_colon = ru_json[idx..].find(':').expect(":");
+                idx += after_colon + 1;
+                let after_ws = &ru_json[idx..];
+                let ws_len = after_ws.len() - after_ws.trim_start().len();
+                idx += ws_len + 1;
+                let (val, next) = unescape_json_str(ru_json, idx);
+                idx = next;
+                if (key.starts_with("setting.") && key.ends_with(".label"))
+                    || matches!(
+                        key.as_str(),
+                        "look.menu_style.label" | "look.share.export.label" | "recommend.row.label" | "look.share.import.label"
+                    )
+                {
+                    labels.insert(key, val);
+                }
+            } else {
+                idx += ru_json[idx..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+
+        for def in crate::settings::SETTINGS {
+            let key = format!("setting.{}.label", def.key);
+            let label = labels.get(&key).unwrap_or_else(|| panic!("missing {key}"));
+            let width = larp_core::i18n::display_width(label);
+            assert!(width < CLASSIC_LABEL_LIMIT, "{key} ({label:?}) is {width} columns >= {CLASSIC_LABEL_LIMIT}");
+        }
+        for (key, label) in &labels {
+            let width = larp_core::i18n::display_width(label);
+            assert!(width < CLASSIC_LABEL_LIMIT, "{key} ({label:?}) is {width} columns >= {CLASSIC_LABEL_LIMIT}");
+        }
+        assert!(larp_core::i18n::display_width("Транспорт с высокой детализацией") >= CLASSIC_LABEL_LIMIT);
+        assert!(larp_core::i18n::display_width("Полное разрешение тумана и облаков") >= CLASSIC_LABEL_LIMIT);
     }
 
     /// #5116: the faster painting paints what the pixel at a time did.
@@ -2118,7 +2366,7 @@ pub(super) mod tests {
         for solid in [false, true] {
             for (x0, y0, x1, y1, a) in rects {
                 let start: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 251) as u8).collect();
-                let mut c = Canvas::new(w as u32, h as u32, false).unwrap();
+                let mut c = Canvas::new(w as u32, h as u32, Typography::Default).unwrap();
                 c.px().copy_from_slice(&start);
                 c.rect(x0, y0, x1, y1, RED, a, solid);
                 let mut want = start.clone();
@@ -2145,7 +2393,7 @@ pub(super) mod tests {
 
     #[test]
     fn finish_gives_rgba_with_gdi_letters_solid() {
-        let mut c = Canvas::new(3, 1, false).unwrap();
+        let mut c = Canvas::new(3, 1, Typography::Default).unwrap();
         c.px().copy_from_slice(&[1, 2, 3, 0, 10, 20, 30, 204, 7, 8, 9, 255]);
         assert_eq!(c.finish(), [[3, 2, 1, 255], [30, 20, 10, 204], [9, 8, 7, 255]]);
         // The same pixels one byte off a word: the byte path gives the same.
@@ -2257,7 +2505,18 @@ pub(super) mod tests {
     #[ignore = "writes a picture; run with LARP_MENU_SHOT"]
     fn look_picture() {
         let Some(path) = std::env::var_os("LARP_MENU_SHOT") else { return };
-        let (w, h, px) = paint(&sample(false), 1920, 1080).unwrap();
+        save_picture(&sample(false), path);
+    }
+
+    #[test]
+    #[ignore = "writes a picture; run with LARP_MENU_SHOT"]
+    fn look_picture_russian() {
+        let Some(path) = std::env::var_os("LARP_MENU_SHOT") else { return };
+        save_picture(&russian_sample(), path);
+    }
+
+    fn save_picture(view: &View, path: std::ffi::OsString) {
+        let (w, h, px) = paint(view, 1920, 1080).unwrap();
         let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
         for p in px {
             ppm.extend_from_slice(&p[..3]);
