@@ -23,6 +23,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
+/// The title's entry-point name from a shader container, including `_Wrapped`.
+pub(crate) fn entry_name(container: &[u8]) -> Option<&str> {
+    const END: &[u8] = b"_Wrapped";
+    let end = container.windows(END.len()).position(|w| w == END)? + END.len();
+    let start = container[..end]
+        .iter()
+        .rposition(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+        .map_or(0, |i| i + 1);
+    std::str::from_utf8(&container[start..end]).ok()
+}
+
 const PIPELINE_IIDS: [Iid; 4] = [
     guid(
         0x765a30f3,
@@ -60,15 +71,26 @@ pub(crate) struct Shader {
     pub(crate) stage: &'static str,
     /// The first 8 bytes of its BLAKE3, as logged.
     pub(crate) hash: String,
+    /// A program in the title's dependent depth/culling chain.
+    pub(crate) cull: bool,
     blake3: [u8; 32],
     container: Arc<[u8]>,
     translated: OnceLock<Option<Translated>>,
     /// A pixel program's quad mask variant ([`Shader::quad_translated`]).
     quad: OnceLock<Option<Translated>>,
+    /// Cached per-program rule & subsystem digest (`larp_shader::emit::rules_for`).
+    rules_digest: OnceLock<[u8; 32]>,
+    /// Cached per-shader replacement content digest (`crate::shader_replace::entry_identity`).
+    replace_identity: OnceLock<[u8; 32]>,
     /// The original translation retained once if a replacement's PSO is refused.
     unreplaced: OnceLock<Option<Translated>>,
     /// The original quad-mask translation, when that variant needs the same fallback.
     unreplaced_quad: OnceLock<Option<Translated>>,
+    /// Translation without table-CBV promotion, retained once if a bespoke root
+    /// signature would exceed 64 DWORDs with promoted CBVs.
+    unpromoted: OnceLock<Option<Translated>>,
+    /// Quad-mask variant of [`Self::unpromoted`].
+    unpromoted_quad: OnceLock<Option<Translated>>,
 }
 
 impl std::fmt::Debug for Shader {
@@ -104,25 +126,34 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
 
 /// `full` was computed from these bytes, not from a pipeline's short recorded name.
 fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<Shader> {
-    let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
-    shaders
-        .get_or_insert_with(HashMap::new)
-        .entry(*full.as_bytes())
-        .or_insert_with(|| {
-            KEPT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            KEPT[1].fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
-            Arc::new(Shader {
-                stage,
-                hash: full.to_hex()[..16].to_owned(),
-                blake3: *full.as_bytes(),
-                container: Arc::from(bytes),
-                translated: OnceLock::new(),
-                quad: OnceLock::new(),
-                unreplaced: OnceLock::new(),
-                unreplaced_quad: OnceLock::new(),
+    let shader = {
+        let mut shaders = SHADERS.lock().unwrap_or_else(|e| e.into_inner());
+        shaders
+            .get_or_insert_with(HashMap::new)
+            .entry(*full.as_bytes())
+            .or_insert_with(|| {
+                KEPT[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                KEPT[1].fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                Arc::new(Shader {
+                    stage,
+                    hash: full.to_hex()[..16].to_owned(),
+                    cull: crate::cullfirst::on() && crate::cullfirst::of_container(stage, bytes),
+                    blake3: *full.as_bytes(),
+                    container: Arc::from(bytes),
+                    translated: OnceLock::new(),
+                    quad: OnceLock::new(),
+                    rules_digest: OnceLock::new(),
+                    replace_identity: OnceLock::new(),
+                    unreplaced: OnceLock::new(),
+                    unreplaced_quad: OnceLock::new(),
+                    unpromoted: OnceLock::new(),
+                    unpromoted_quad: OnceLock::new(),
+                })
             })
-        })
-        .clone()
+            .clone()
+    };
+    warn_ignored_culling_skip_hash(&shader);
+    shader
 }
 
 /// A translated shader and the console resources its code reads.
@@ -356,6 +387,37 @@ fn shader_save_dir() -> Option<&'static std::path::Path> {
 }
 
 impl Shader {
+    /// Cached per-program rule & subsystem digest for warm-manifest scoping.
+    pub(crate) fn rules_digest(&self) -> &[u8; 32] {
+        self.rules_digest.get_or_init(|| {
+            let Ok(c) = larp_shader::dxbc::Container::parse(&self.container) else {
+                return [0; 32];
+            };
+            let hash64 = if c.raw.len() == self.container.len() {
+                u64::from_be_bytes(self.blake3[..8].try_into().expect("32-byte blake3"))
+            } else {
+                larp_shader::emit::container_hash(&c)
+            };
+            let (code, facts) = manifest::shader_facts(&self.blake3)
+                .filter(|&(code, _)| !larp_shader::emit::has_code_rule(code))
+                .unwrap_or_else(|| {
+                    let computed = larp_shader::emit::program_code_and_facts(&c);
+                    if larp_shader::emit::has_code_rule(computed.0) {
+                        manifest::evict_shader_facts(&self.blake3);
+                    } else {
+                        manifest::note_shader_facts(self.blake3, computed.0, computed.1);
+                    }
+                    computed
+                });
+            larp_shader::emit::rules_for_with_code(&c, hash64, code, facts)
+        })
+    }
+
+    /// Cached per-shader replacement identity for warm-manifest scoping.
+    pub(crate) fn replace_identity(&self) -> &[u8; 32] {
+        self.replace_identity.get_or_init(|| crate::shader_replace::entry_identity(self.stage, &self.hash))
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {
@@ -396,6 +458,19 @@ impl Shader {
                 // output.
                 match &mut done {
                     Ok(t) => {
+                        // A shader replacement reads table CBVs via `t<SLOT_TABLES>` and
+                        // expects every table slot's `RootType::Table` entry in `user_data`.
+                        // If the cached translation promoted table CBVs (possibly eliding a
+                        // table slot from `user_data`), rebuild the unpromoted interface once
+                        // before applying the replacement.
+                        if crate::shader_replace::has(&self.hash, self.stage)
+                            && !t.host.promoted_cbvs.is_empty()
+                            && let Ok(unpromoted) = larp_shader::emit::without_promoted_cbvs(|| {
+                                larp_shader::emit::translate(&self.container)
+                            })
+                        {
+                            t.host = unpromoted;
+                        }
                         let applied = crate::shader_replace::apply(&self.hash, self.stage, &mut t.host);
                         t.replaced = applied.is_some();
                         if without && applied.is_none() {
@@ -512,6 +587,49 @@ impl Shader {
         })
     }
 
+    /// The translation without table-CBV promotion, made once if a bespoke
+    /// root signature would exceed D3D12's 64-DWORD cap with promoted CBVs.
+    /// Does not touch the disk shader cache so the promoted entry stays intact.
+    pub(crate) fn translate_unpromoted(&self, quad: bool) -> Option<&Translated> {
+        let cell = if quad { &self.unpromoted_quad } else { &self.unpromoted };
+        timed(cell, || {
+            let zone = larp_tracy::zone!("shader translation (unpromoted root fallback)", "{} {}", self.stage, self.hash);
+            crate::descriptor::host::probe_view_limit();
+            let host = larp_shader::emit::without_promoted_cbvs(|| {
+                if quad {
+                    larp_shader::emit::translate_quad_masked(&self.container)
+                } else {
+                    larp_shader::emit::translate(&self.container)
+                }
+            });
+            drop(zone);
+            let host = match host {
+                Ok(host) => host,
+                Err(error) => {
+                    tracing::warn!(stage = self.stage, hash = %self.hash, %error, "shader unpromoted fallback: does not translate");
+                    return None;
+                }
+            };
+            let base = if quad { self.quad_translated() } else { self.translated() }?;
+            KEPT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            KEPT[3].fetch_add(host.dxil.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            Some(Translated {
+                host,
+                used: base.used.clone(),
+                stores: base.stores,
+                stores_by_address: base.stores_by_address,
+                stores_images: base.stores_images,
+                threads: base.threads,
+                depth_first: base.depth_first,
+                diag: base.diag,
+                replaced: false,
+                // Kept in `host.dxil`, never let go: the shader cache on disk
+                // holds the promoted translation, not this one.
+                code: in_host(),
+            })
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn for_test(
         stage: &'static str,
@@ -528,12 +646,17 @@ impl Shader {
         Arc::new(Shader {
             stage,
             hash: hash.to_owned(),
+            cull: false,
             blake3: [0; 32],
             container: Arc::from([]),
             translated: cell,
             quad: OnceLock::new(),
+            rules_digest: OnceLock::new(),
+            replace_identity: OnceLock::new(),
             unreplaced: fallback,
             unreplaced_quad: OnceLock::new(),
+            unpromoted: OnceLock::new(),
+            unpromoted_quad: OnceLock::new(),
         })
     }
 
@@ -654,6 +777,7 @@ pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shad
     }));
     Some(Arc::new(Shader {
         stage: "pixel",
+        cull: false,
         // (not a program's hash: nothing is found by it)
         hash: format!(
             "{}-quad-mask{}",
@@ -664,8 +788,12 @@ pub(crate) fn quad_mask_stage(first: &Shader, fallback: bool) -> Option<Arc<Shad
         container: Arc::from([]),
         translated,
         quad: OnceLock::new(),
+        rules_digest: OnceLock::new(),
+        replace_identity: OnceLock::new(),
         unreplaced: OnceLock::new(),
         unreplaced_quad: OnceLock::new(),
+        unpromoted: OnceLock::new(),
+        unpromoted_quad: OnceLock::new(),
     }))
 }
 
@@ -872,19 +1000,105 @@ fn parse_skip_hashes(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+/// Whether a pipeline contains any shader in the dependent culling chain.
+pub(crate) fn requires_cull_wait(shaders: &[Arc<Shader>]) -> bool {
+    shaders.iter().any(|shader| shader.cull)
+}
+
+fn ignored_culling_skip_hash<'a>(shader: &'a Shader, hashes: &[String]) -> Option<&'a str> {
+    (shader.cull && hashes.contains(&shader.hash)).then_some(shader.hash.as_str())
+}
+
+fn skip_hashes() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
-    let hashes = HASHES.get_or_init(|| {
+    HASHES.get_or_init(|| {
         let value = std::env::var("LARP_SKIP_PIPELINES").unwrap_or_default();
         parse_skip_hashes(&value)
-    });
-    if hashes.is_empty() {
+    })
+}
+
+fn warn_ignored_culling_skip_hash(shader: &Shader) {
+    static WARNED_CULL_SKIP: OnceLock<()> = OnceLock::new();
+    if let Some(hash) = ignored_culling_skip_hash(shader, skip_hashes()) {
+        WARNED_CULL_SKIP.get_or_init(|| {
+            tracing::warn!(
+                hash,
+                "pipelines: LARP_SKIP_PIPELINES entry is ignored for a dependent culling pipeline while LARP_CULL_FIRST is enabled; set LARP_CULL_FIRST=0 to allow diagnostic skipping (said once)"
+            );
+        });
+    }
+}
+
+fn skipped_shader_from<'a>(shaders: &'a [Arc<Shader>], hashes: &[String]) -> Option<&'a str> {
+    if hashes.is_empty() || requires_cull_wait(shaders) {
         return None;
     }
     shaders
         .iter()
         .find(|shader| hashes.contains(&shader.hash))
         .map(|shader| shader.hash.as_str())
+}
+
+fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
+    skipped_shader_from(shaders, skip_hashes())
+}
+
+#[cfg(test)]
+mod cullfirst_tests {
+    use super::*;
+
+    fn shader(hash: &str, cull: bool) -> Arc<Shader> {
+        Arc::new(Shader {
+            stage: "compute",
+            hash: hash.to_owned(),
+            cull,
+            blake3: [0; 32],
+            container: Arc::from([]),
+            translated: OnceLock::new(),
+            quad: OnceLock::new(),
+            rules_digest: OnceLock::new(),
+            replace_identity: OnceLock::new(),
+            unreplaced: OnceLock::new(),
+            unreplaced_quad: OnceLock::new(),
+            unpromoted: OnceLock::new(),
+            unpromoted_quad: OnceLock::new(),
+        })
+    }
+
+    #[test]
+    fn culling_chain_pipelines_cannot_be_skipped_by_hash() {
+        let shader = shader("0123456789abcdef", true);
+        let hashes = vec![shader.hash.clone()];
+        assert!(requires_cull_wait(std::slice::from_ref(&shader)));
+        assert_eq!(skipped_shader_from(&[shader], &hashes), None);
+    }
+
+    #[test]
+    fn unrelated_pipelines_keep_the_existing_hash_skip_behavior() {
+        let shader = shader("0123456789abcdef", false);
+        let hashes = vec![shader.hash.clone()];
+        assert!(!requires_cull_wait(std::slice::from_ref(&shader)));
+        assert_eq!(
+            skipped_shader_from(&[shader], &hashes),
+            Some("0123456789abcdef")
+        );
+    }
+
+    #[test]
+    fn culling_guard_identifies_only_matching_hashes_it_ignores() {
+        let culling = shader("0123456789abcdef", true);
+        let matching = vec![culling.hash.clone()];
+        assert_eq!(
+            ignored_culling_skip_hash(&culling, &matching),
+            Some("0123456789abcdef")
+        );
+
+        let unrelated = shader("0123456789abcdef", false);
+        assert_eq!(ignored_culling_skip_hash(&unrelated, &matching), None);
+
+        let other_hash = vec!["fedcba9876543210".to_owned()];
+        assert_eq!(ignored_culling_skip_hash(&culling, &other_hash), None);
+    }
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
@@ -1190,7 +1404,7 @@ static FUNCTIONS: Table<24> = {
 
 mod blobs;
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
-pub(crate) use make::{SinceReport, since_report};
+pub(crate) use make::{SinceReport, preload_run, since_report};
 #[cfg(test)]
 pub(crate) use make::testing as make_testing;
 mod catalog;
@@ -1200,6 +1414,13 @@ mod known;
 mod make;
 mod manifest;
 pub(crate) use manifest::PIPELINE_SOURCES;
+
+/// Whether a start with the variable `name` changed keeps the warm manifest
+/// of the starts before it: true for a variable that reaches no title
+/// pipeline's description.
+pub fn keeps_warm_manifest(name: &str) -> bool {
+    !manifest::affects_blobs(std::ffi::OsStr::new(name))
+}
 pub(crate) mod samplers;
 
 /// Has the blobs' writer append to the lists of the title's creations

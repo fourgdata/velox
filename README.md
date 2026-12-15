@@ -52,6 +52,13 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `LARP_OPT_RECORD_PRIORITY`, on by default in Velox), and its threads flush
   denormal floats to zero, which spares the CPU's slow path for them
   (`LARP_DENORMALS=keep` turns it off).
+- **Deferred command lists:** the game's command-list calls only write their
+  arguments down, and Velox's own threads translate them for Direct3D 12,
+  bound to the P-cores, so the game's threads go back to the game sooner
+  (LarpCity's `LARP_DEFER_LISTS`, on by default in Velox). Copies of buffers
+  no longer wait for the card's render-target and depth work to drain
+  (LarpCity's `LARP_SCOPED_COPY_BARRIER`, on by default in Velox). Either
+  can be turned off with `=0` in `extra.env`.
 - **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
   game and the pages it read while the pipelines were made stayed counted as
   RAM in use for the whole session (gigabytes on a large cache). Velox gives
@@ -78,6 +85,19 @@ against that baseline with `tools/frame-report/frame_report.py`.
   "Playing Velox" with Velox's logo, the console the game runs as, the frame
   rate and the time played. It talks only to the Discord app on the same PC;
   the launcher's Settings tab turns it off (`LARP_DISCORD=0`).
+- **The launcher before the game:** a PC check that reads the card, the
+  processor, the memory and the display (`velox-engine.exe recommend --tsv`)
+  and recommends settings for them with their reasons (Recommended or More
+  FPS), applied with one button; a Graphics page with every option of the
+  game's own menu, read from the comments of its `settings.ini`; and Prepare
+  shaders, which runs LarpCity's preload run (`LARP_PRELOAD=1`) with the
+  same variables as Play and shows its progress (`LARP_PRELOAD_PROGRESS`), so
+  the game starts without building its shaders at the menu.
+- **The launcher's look:** pages as tabs along the top with PLAY at the top
+  right, settings as full-width rows (name, what it does, its control on the
+  right) with switches, a Console page that shows the game's log as it is
+  written (filters for warnings, shaders and frame rate), and a status bar
+  with what Velox is doing and the versions.
 - Everything a player sees says Velox: the launcher, the engine
   (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
   package files. The code
@@ -96,7 +116,9 @@ against that baseline with `tools/frame-report/frame_report.py`.
    `options.ini` and `user.env` settings are brought over, and the Builds tab
    moves the older package's scripts to `_old\`. Set the high-performance GPU
    and the shader heap again (both are tied to the engine's file name).
-5. Press PLAY. The first start compiles shaders (30 to 60 minutes).
+5. Open the PC check tab and apply the recommended settings, then press PLAY.
+   The first start compiles shaders (20 to 30 minutes); after an update,
+   Prepare shaders on the Play tab builds them before you play.
 
 ## Building
 

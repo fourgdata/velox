@@ -30,11 +30,17 @@ const OLDER_ENGINE_EXE: &str = "larp.exe";
 /// them, can turn each off. `LARP_COMMITTED_RT_PLACED_TEST`: render targets
 /// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
 /// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
-/// the title's command-list recording threads raised to its job threads'
-/// priority (LarpCity #6004).
-const VELOX_DEFAULTS: [(&str, &str); 2] = [
+/// the threads that record the command lists raised to the title's job
+/// threads' priority (LarpCity #6004); with deferred lists those are the
+/// translating threads. `LARP_DEFER_LISTS`: the title's list calls are
+/// written down and translated by the engine's own threads (LarpCity #6273).
+/// `LARP_SCOPED_COPY_BARRIER`: buffer copies no longer drain render-target
+/// and depth work (LarpCity #6560).
+const VELOX_DEFAULTS: [(&str, &str); 4] = [
     ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
     ("LARP_OPT_RECORD_PRIORITY", "1"),
+    ("LARP_DEFER_LISTS", "1"),
+    ("LARP_SCOPED_COPY_BARRIER", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
@@ -64,6 +70,11 @@ impl Running {
         }
         Some(status.code().unwrap_or(-1))
     }
+
+    /// The log the run writes.
+    pub fn log(&self) -> &Path {
+        &self.log
+    }
 }
 
 fn err_path(log: &Path) -> PathBuf {
@@ -72,7 +83,44 @@ fn err_path(log: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
+/// The variables a start of the game with `s` sets, in order (`None` takes
+/// one away): the folders, Velox's defaults, the settings, then `extra.env`.
+pub fn variables(root: &Path, s: &Settings) -> Vec<(String, Option<String>)> {
+    let bin = root.join("bin");
+    let path = |p: PathBuf| Some(p.display().to_string());
+    let mut vars: Vec<(String, Option<String>)> = vec![
+        ("LARP_CACHE_DIR".to_owned(), path(root.join("cache"))),
+        ("LARP_DATA_DIR".to_owned(), path(root.join("data"))),
+        ("LARP_DLSS_PATH".to_owned(), path(bin.join("dlss"))),
+        ("LARP_FSR_PATH".to_owned(), path(bin.join("fsr"))),
+        ("LARP_DS_TRIGGERS".to_owned(), Some("1".to_owned())),
+        ("LARP_PROMPTS".to_owned(), Some("auto".to_owned())),
+        ("LARP_TRAINER".to_owned(), Some("1".to_owned())),
+    ];
+    for (name, value) in VELOX_DEFAULTS {
+        vars.push((name.to_owned(), Some(value.to_owned())));
+    }
+    for (name, value) in config::engine_env(s) {
+        vars.push((name.to_owned(), value));
+    }
+    if let Ok(text) = config::read_or_empty(&root.join("extra.env")) {
+        vars.extend(config::env_assignments(&text));
+    }
+    vars
+}
+
+/// The value a start with `s` gives the variable `name`, if any.
+pub fn variable(vars: &[(String, Option<String>)], name: &str) -> Option<String> {
+    vars.iter()
+        .rev()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .and_then(|(_, v)| v.clone())
+}
+
+/// The engine's command to start the game with `s`, its output to `log`:
+/// the same for playing and for preparing shaders, so that both read the
+/// same variables and the shader cache keys they make are the same.
+fn game_command(root: &Path, s: &Settings, log: &Path) -> Result<Command, String> {
     let game = config::game_dir(root).ok_or("No game folder yet: pick it on the Setup tab.")?;
     let title = Path::new(&game).join(GAME_EXE);
     if !title.is_file() {
@@ -83,17 +131,14 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
     }
     let exe =
         engine(root).ok_or("The engine is missing from bin: install a build on the Builds tab.")?;
-    let bin = root.join("bin");
-    let logs = root.join("logs");
     for dir in [
         root.join("cache"),
         root.join("data"),
-        logs.clone(),
+        root.join("logs"),
         crate::mods::folder(root),
     ] {
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let log = logs.join("play.log");
     crate::controls::write_if_missing(root)
         .map_err(|e| format!("{}: {e}", root.join("controls.ini").display()))?;
 
@@ -108,29 +153,11 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
             cmd.env_remove(name);
         }
     }
-    cmd.env("LARP_CACHE_DIR", root.join("cache"))
-        .env("LARP_DATA_DIR", root.join("data"))
-        .env("LARP_DLSS_PATH", bin.join("dlss"))
-        .env("LARP_FSR_PATH", bin.join("fsr"))
-        .env("LARP_DS_TRIGGERS", "1")
-        .env("LARP_PROMPTS", "auto")
-        .env("LARP_TRAINER", "1");
-    for (name, value) in VELOX_DEFAULTS {
-        cmd.env(name, value);
-    }
-    for (name, value) in config::engine_env(s) {
+    for (name, value) in variables(root, s) {
         match value {
             Some(v) => cmd.env(name, v),
             None => cmd.env_remove(name),
         };
-    }
-    if let Ok(text) = config::read_or_empty(&root.join("extra.env")) {
-        for (name, value) in config::env_assignments(&text) {
-            match value {
-                Some(v) => cmd.env(name, v),
-                None => cmd.env_remove(name),
-            };
-        }
     }
     cmd.arg("run").arg(&title).arg("--execute");
     if s.console == Console::SeriesS {
@@ -143,14 +170,35 @@ pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
     if !s.intro {
         cmd.arg("-skipToIIS");
     }
-    let out = File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-    let err = File::create(err_path(&log)).map_err(|e| format!("{}: {e}", log.display()))?;
+    let out = File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let err = File::create(err_path(log)).map_err(|e| format!("{}: {e}", log.display()))?;
     cmd.current_dir(root)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
     hidden(&mut cmd);
-    let child = cmd
+    Ok(cmd)
+}
+
+pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
+    let log = root.join("logs").join("play.log");
+    let child = game_command(root, s, &log)?
+        .spawn()
+        .map_err(|e| format!("Could not start the engine: {e}"))?;
+    Ok(Running { child, log })
+}
+
+/// Starts a preload run (`LARP_PRELOAD=1`): the game starts as it does to
+/// play, the engine makes every shader and pipeline the earlier runs
+/// listed, keeps them on disk, writes its count to `progress` as it goes,
+/// and leaves before the game takes any input. Its output goes to
+/// `logs\prepare.log`, so the last session's `play.log` stays.
+pub fn prepare(root: &Path, s: &Settings, progress: &Path) -> Result<Running, String> {
+    let log = root.join("logs").join("prepare.log");
+    let _ = fs::remove_file(progress);
+    let child = game_command(root, s, &log)?
+        .env("LARP_PRELOAD", "1")
+        .env("LARP_PRELOAD_PROGRESS", progress)
         .spawn()
         .map_err(|e| format!("Could not start the engine: {e}"))?;
     Ok(Running { child, log })

@@ -1276,6 +1276,7 @@ dependencies = [
  "larp-pipeline",
  "larp-shader",
  "larp-tracy",
+ "loom",
  "tracing",
  "windows",
  "windows-sys 0.61.2",
@@ -2810,7 +2811,7 @@ dependencies = [
 
 [[package]]
 name = "velox"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "eframe",
  "png",

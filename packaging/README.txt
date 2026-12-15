@@ -9,21 +9,34 @@ work too). AMD and Intel Arc graphics cards are not supported.
 
 START
 -----
-Open Velox.exe.
+Open Velox.exe. The pages are tabs along the top; PLAY (and Prepare
+shaders, when they need it) stays at the top right on every page.
 
   Setup tab     Choose the game folder (the one with game_scarlett_master.exe),
                 set the high-performance GPU (laptops) and the NVIDIA shader
                 heap (asks for administrator once).
+  PC check tab  What this PC is (card, processor, memory, display) and the
+                settings Velox recommends for it, each with its reason:
+                Recommended, or More FPS (costly effects turned down). Switch
+                off what to keep, then Apply.
+  Graphics tab  The game's own options (the same as F10 in game), to change
+                before starting it.
   Settings tab  Frame rate cap, streaming budget, performance panel, render
                 scale, output resolution, CPU cores, crowd and traffic
-                density (lower them if busy streets are slow), HDR.
-  Play tab      PLAY. The first start after an update compiles shaders, which
-                takes 30 to 60 minutes. Let it finish once.
+                density (lower them if busy streets are slow), HDR. Saved
+                as you change them.
+  Play tab      PLAY, and Prepare shaders: after an update the game builds
+                its shaders at its menu (20 to 30 minutes); Prepare shaders
+                builds them before you play, with a progress bar, so the
+                game then starts straight away.
   Mods tab      Velox comes without mods: download the ones you want, then add
                 their files or their .zip here (or drop them on the window).
                 Turn each mod on or off, or all of them at once.
   Builds tab    Check for updates, and switch between the normal build and the
                 profiling build (for measuring where time goes).
+  Console tab   The game's log as it is written, with filters for warnings,
+                shaders and frame rate; Copy puts the lines shown on the
+                clipboard.
 
 In the game: F9 performance panel, F10 settings menu.
 

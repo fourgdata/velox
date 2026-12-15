@@ -24,23 +24,7 @@ impl Session {
     }
 }
 
-/// Drops terminal colour codes (`ESC [ ... m`), which larp writes into its log.
-fn plain(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            for d in chars.by_ref() {
-                if d.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
+use crate::console::plain;
 
 pub fn parse(text: &str) -> Session {
     let mut s = Session {

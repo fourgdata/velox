@@ -80,7 +80,7 @@ pub enum Event {
     RecordPool,
     /// The instance lists a view's finish job fills (frame heap 5).
     InstanceLists,
-    /// A write of the layer's own into title memory ([`layer_wrote`]).
+    /// A write of the layer's own, or a file/storage read, into title memory ([`layer_wrote`]).
     Layer,
 }
 
@@ -1197,15 +1197,61 @@ pub fn written(address: usize, len: usize, event: Event) {
 
 /// The layer itself wrote title memory `[at, at + len)` on the CPU (a value
 /// a title list writes when it has run, what a card wrote put back, a title
-/// copy carried out in memory: `crate::watch::our_write`,
-/// `crate::queue::Written`): what of it lies in the fed heap goes up to the
-/// card buffer as an announcement does, since title memory is the truth of
-/// every byte the CPU writes there.
+/// copy carried out in memory, a file or storage read into it:
+/// `crate::watch::our_write`, `crate::watch::writing`,
+/// `crate::watch::kernel_wrote`, `crate::queue::Written`): what of it lies
+/// in the fed heap goes up to the card buffer as an announcement does, since
+/// title memory is the truth of every byte the CPU writes there.
 pub(crate) fn layer_wrote(at: usize, len: usize) {
     let (start, end) = (RANGE[0].load(Ordering::Acquire) as usize, RANGE[1].load(Ordering::Acquire) as usize);
     if end != 0 && at < end && at.saturating_add(len) > start {
         written(at, len, Event::Layer);
     }
+}
+
+/// Lock-free-on-read mirror of [`Feed::cards_own`] so draw binds can test
+/// whether an off-256 fed-heap constant buffer lies in GPU-only frame heaps
+/// 4/5 without contending on [`FEED`].
+static CARDS_OWN_SNAPSHOT: std::sync::RwLock<Vec<(usize, usize)>> = std::sync::RwLock::new(Vec::new());
+
+/// Whether `[at, at + len)` may overlap any GPU-only `cards_own` range of the fed
+/// graphics heap (frame heaps 4 and 5). Conservative (`true`) while `CARDS_OWN_SNAPSHOT`
+/// is empty (before the first frame-heap flip registers heaps 4 and 5).
+pub(crate) fn touches_cards_own(at: u64, len: u64) -> bool {
+    let from = at as usize;
+    let to = from.saturating_add(len as usize);
+    if from >= to {
+        return false;
+    }
+    let own = CARDS_OWN_SNAPSHOT.read().unwrap_or_else(|e| e.into_inner());
+    own.is_empty() || intersects_sorted(from, to, &own)
+}
+
+/// Whether `[at, at + len)` is wholly contained inside a single GPU-only
+/// `cards_own` range (false when `CARDS_OWN_SNAPSHOT` is empty).
+pub(crate) fn within_cards_own(at: u64, len: u64) -> bool {
+    let from = at as usize;
+    let to = from.saturating_add(len as usize);
+    if from >= to {
+        return false;
+    }
+    let own = CARDS_OWN_SNAPSHOT.read().unwrap_or_else(|e| e.into_inner());
+    if own.is_empty() {
+        return false;
+    }
+    let idx = own.partition_point(|&(_, b)| b <= from);
+    own.get(idx).is_some_and(|&(a, b)| a <= from && to <= b)
+}
+
+/// If `at` lies inside a GPU-only `cards_own` range `[a, b)`, returns `b - at`
+/// (the remaining bytes in that frame-heap arena).
+pub(crate) fn cards_own_arena_left(at: u64) -> Option<u64> {
+    let from = at as usize;
+    let own = CARDS_OWN_SNAPSHOT.read().unwrap_or_else(|e| e.into_inner());
+    let idx = own.partition_point(|&(_, b)| b <= from);
+    own.get(idx)
+        .filter(|&&(a, b)| a <= from && from < b)
+        .map(|&(_, b)| (b - from) as u64)
 }
 
 /// The set of title address ranges `[from, to)` the card alone writes (the
@@ -1219,6 +1265,12 @@ pub fn cards_own(ranges: &[(usize, usize)]) {
         match joined.last_mut() {
             Some(last) if a <= last.1 => last.1 = last.1.max(b),
             _ => joined.push((a, b)),
+        }
+    }
+    {
+        let mut snap = CARDS_OWN_SNAPSHOT.write().unwrap_or_else(|e| e.into_inner());
+        if *snap != joined {
+            *snap = joined.clone();
         }
     }
     feed().cards_own = joined;
