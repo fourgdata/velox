@@ -222,13 +222,25 @@ fn made() -> Option<&'static Ready> {
     READY.get().and_then(Option::as_ref)
 }
 
+/// Whether a buffer copy can feed a host build. A rehydrate may be the
+/// first builder call on the same open list, and the builder hooks can land
+/// after this wait is recorded, so the RT build/copy scopes stay whenever
+/// the cached device tier supports them -- never gated on [`crate::bvh::hooked`]:
+/// a `BufferCopyAfter` recorded before the first hook must already block the
+/// build scope a later first build needs. Below tier 1.1 no host structure is
+/// ever made, so the narrow scope is safe there. An unknown tier (or an
+/// uninitialized host) needs the full wait: setup may retry the query.
+pub(crate) fn copy_scope() -> Option<bool> {
+    crate::host::host_if_initialized()?.raytracing_tier.map(crate::host::supports_ray_queries)
+}
+
 fn make_ready() -> Option<Ready> {
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;
-    let tier = crate::host::raytracing_tier(&host.device).unwrap_or(0);
+    let tier = host.raytracing_tier.or_else(|| crate::host::raytracing_tier(&host.device)).unwrap_or(0);
     TIER.store(tier as u64, Ordering::Relaxed);
     tracing::info!(tier = %crate::host::tier_text(tier), "host ray tracing: the device's ray-tracing tier");
-    if tier < D3D12_RAYTRACING_TIER_1_1.0 {
+    if !crate::host::supports_ray_queries(tier) {
         tracing::warn!("host ray tracing: needs tier 1.1 (inline ray queries, the tier-1.1 vertex formats)");
         return None;
     }
