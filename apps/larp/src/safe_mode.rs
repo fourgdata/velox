@@ -1339,8 +1339,10 @@ mod tests {
         .from_previous_crash(r.safe_asked);
         assert_eq!(env.stream_budget, None);
         assert_eq!(env.card_budget, None);
+        // Velox lowers no budget in Safe Mode, asked for or not, and the
+        // banner says so.
         assert!(
-            !banner(&env).contains("streaming deadlock check"),
+            banner(&env).contains("not lowered"),
             "{}",
             banner(&env)
         );
