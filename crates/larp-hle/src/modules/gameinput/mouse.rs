@@ -5895,7 +5895,9 @@ mod tests {
             (&modern, 0xA1, A, 0),
             (&modern, 0xA2, LEFT_STICK, 0),
             (&modern, 0x20, X, A),
-            (&classic, 0xA0, LEFT_STICK, 0),
+            // Classic PC's Shift is also the horn / boost key (L3) at the wheel,
+            // so it presses L3 whether the wheel is open or not.
+            (&classic, 0xA0, LEFT_STICK, LEFT_STICK),
             (&classic, 0xA3, B, 0),
             (&classic, 0x20, A, A),
             (&custom, 0xA1, A, 0),
