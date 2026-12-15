@@ -85,6 +85,14 @@ against that baseline with `tools/frame-report/frame_report.py`.
   "Playing Velox" with Velox's logo, the console the game runs as, the frame
   rate and the time played. It talks only to the Discord app on the same PC;
   the launcher's Settings tab turns it off (`LARP_DISCORD=0`).
+- **The launcher before the game:** a PC check that reads the card, the
+  processor, the memory and the display (`velox-engine.exe recommend --tsv`)
+  and recommends settings for them with their reasons (Recommended or More
+  FPS), applied with one button; a Graphics page with every option of the
+  game's own menu, read from the comments of its `settings.ini`; and Prepare
+  shaders, which runs LarpCity's preload run (`LARP_PRELOAD=1`) with the
+  same variables as Play and shows its progress (`LARP_PRELOAD_PROGRESS`), so
+  the game starts without building its shaders at the menu.
 - Everything a player sees says Velox: the launcher, the engine
   (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
   package files. The code
@@ -103,7 +111,9 @@ against that baseline with `tools/frame-report/frame_report.py`.
    `options.ini` and `user.env` settings are brought over, and the Builds tab
    moves the older package's scripts to `_old\`. Set the high-performance GPU
    and the shader heap again (both are tied to the engine's file name).
-5. Press PLAY. The first start compiles shaders (30 to 60 minutes).
+5. Open the PC check tab and apply the recommended settings, then press PLAY.
+   The first start compiles shaders (20 to 30 minutes); after an update,
+   Prepare shaders on the Play tab builds them before you play.
 
 ## Building
 

@@ -5,18 +5,22 @@
 mod builds;
 mod config;
 mod controls;
+mod game_settings;
 mod launch;
 mod logs;
 mod look;
 mod mods;
+mod pc;
+mod prepare;
 mod setup;
 
 use config::{Console, Cores, DENSITIES, Overlay, RESOLUTIONS, Settings};
 use eframe::egui::{self, RichText};
 use look::{GOOD, RED, TEXT, WARN, WEAK};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -67,6 +71,8 @@ fn pick_mod_files() -> Option<Vec<PathBuf>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Play,
+    PcCheck,
+    Graphics,
     Settings,
     Mods,
     Setup,
@@ -74,14 +80,32 @@ enum Tab {
     About,
 }
 
-const TABS: [(Tab, &str); 6] = [
+const TABS: [(Tab, &str); 8] = [
     (Tab::Play, "Play"),
+    (Tab::PcCheck, "PC check"),
+    (Tab::Graphics, "Graphics"),
     (Tab::Settings, "Settings"),
     (Tab::Mods, "Mods"),
     (Tab::Setup, "Setup"),
     (Tab::Builds, "Builds"),
     (Tab::About, "About"),
 ];
+
+/// A preload run in progress (Prepare shaders).
+struct Preparing {
+    run: launch::Running,
+    began: Instant,
+    /// What the shaders are being built for.
+    fingerprint: String,
+}
+
+/// The shaders' state, looked at every few seconds.
+struct ShaderState {
+    fingerprint: String,
+    ready: bool,
+    listed: bool,
+    at: Instant,
+}
 
 /// Work done off the window's thread (downloads, administrator prompts).
 #[derive(Default)]
@@ -110,6 +134,22 @@ struct App {
     mod_files: usize,
     logo: Option<egui::TextureHandle>,
     job: Arc<Mutex<Job>>,
+    /// This PC as the engine read it; `None` while it is being read.
+    pc: Arc<Mutex<Option<Result<pc::Pc, String>>>>,
+    profile: pc::Profile,
+    /// Keys of recommended settings the player unticked.
+    pc_skip: BTreeSet<&'static str>,
+    /// The game's `settings.ini`, its text, and the changes not saved yet.
+    game_path: Option<PathBuf>,
+    game_text: String,
+    game_sections: Vec<game_settings::Section>,
+    game_edits: BTreeMap<String, String>,
+    graphics_filter: String,
+    preparing: Option<Preparing>,
+    /// What the shaders were built for when the game started, to note them
+    /// ready if its start built them all.
+    play_fingerprint: Option<String>,
+    shaders: Option<ShaderState>,
 }
 
 impl App {
@@ -140,6 +180,17 @@ impl App {
             mod_files: 0,
             logo,
             job: Arc::new(Mutex::new(Job::default())),
+            pc: Arc::new(Mutex::new(None)),
+            profile: pc::Profile::Recommended,
+            pc_skip: BTreeSet::new(),
+            game_path: None,
+            game_text: String::new(),
+            game_sections: Vec::new(),
+            game_edits: BTreeMap::new(),
+            graphics_filter: String::new(),
+            preparing: None,
+            play_fingerprint: None,
+            shaders: None,
             root,
         };
         if !app.root.join("velox.ini").is_file() {
@@ -151,6 +202,7 @@ impl App {
             }
         }
         app.refresh();
+        app.scan_pc(ctx);
         app
     }
 
@@ -160,6 +212,96 @@ impl App {
         self.gpu_pref = launch::engine(&self.root).is_some_and(|e| setup::gpu_preference_set(&e));
         self.game_dir = config::game_dir(&self.root);
         self.refresh_mods();
+        self.load_game_settings();
+        self.shaders = None;
+    }
+
+    /// Reads this PC with the engine, on a thread of its own.
+    fn scan_pc(&mut self, ctx: &egui::Context) {
+        let Some(engine) = launch::engine(&self.root) else {
+            if let Ok(mut pc) = self.pc.lock() {
+                *pc = Some(Err("install a build on the Builds tab first".to_owned()));
+            }
+            return;
+        };
+        if let Ok(mut pc) = self.pc.lock() {
+            *pc = None;
+        }
+        let game = self
+            .game_dir
+            .as_ref()
+            .map(|d| Path::new(d).join(config::GAME_EXE));
+        let slot = Arc::clone(&self.pc);
+        let ctx = ctx.clone();
+        let vars = launch::variables(&self.root, &self.settings);
+        std::thread::spawn(move || {
+            let result = pc::detect(&engine, game.as_deref(), &vars);
+            if let Ok(mut pc) = slot.lock() {
+                *pc = Some(result);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn detected_pc(&self) -> Option<Result<pc::Pc, String>> {
+        self.pc.lock().ok().and_then(|p| p.clone())
+    }
+
+    /// Reads the game's `settings.ini` again; unsaved changes are dropped.
+    fn load_game_settings(&mut self) {
+        self.game_path = game_settings::path(&self.root, self.game_dir.as_deref());
+        self.game_text = self
+            .game_path
+            .as_deref()
+            .and_then(|p| game_settings::read(p).ok())
+            .unwrap_or_default();
+        self.game_sections = game_settings::parse(&self.game_text);
+        self.game_edits.clear();
+    }
+
+    /// Whether the engine runs: the game, or a preload run.
+    fn engine_busy(&self) -> bool {
+        self.game.is_some() || self.preparing.is_some()
+    }
+
+    /// The shaders' state, looked at again every few seconds.
+    fn shader_state(&mut self) -> &ShaderState {
+        let stale = self
+            .shaders
+            .as_ref()
+            .is_none_or(|s| s.at.elapsed() > Duration::from_secs(3));
+        if stale {
+            let fingerprint = prepare::fingerprint(&self.root, &self.settings);
+            self.shaders = Some(ShaderState {
+                ready: prepare::ready(&self.root, &fingerprint),
+                listed: prepare::listed_bytes(&self.root).is_some(),
+                fingerprint,
+                at: Instant::now(),
+            });
+        }
+        self.shaders.as_ref().expect("just set")
+    }
+
+    fn start_prepare(&mut self) {
+        if self.settings != self.saved {
+            self.save();
+        }
+        let fingerprint = prepare::fingerprint(&self.root, &self.settings);
+        match launch::prepare(
+            &self.root,
+            &self.settings,
+            &prepare::progress_file(&self.root),
+        ) {
+            Ok(run) => {
+                self.preparing = Some(Preparing {
+                    run,
+                    began: Instant::now(),
+                    fingerprint,
+                });
+                self.note = "Preparing shaders: the game's window opens at its menu and closes by itself when they are done.".to_owned();
+            }
+            Err(e) => self.note = e,
+        }
     }
 
     fn refresh_mods(&mut self) {
@@ -230,11 +372,18 @@ impl App {
         if self.settings != self.saved {
             self.save();
         }
+        let state = self.shader_state();
+        let (ready, fingerprint) = (state.ready, state.fingerprint.clone());
         match launch::start(&self.root, &self.settings) {
             Ok(run) => {
                 self.game = Some(run);
                 self.started = Some(Instant::now());
-                self.note = "The game is starting. The first start after an update compiles shaders (30 to 60 minutes).".to_owned();
+                self.play_fingerprint = Some(fingerprint);
+                self.note = if ready {
+                    "The game is starting.".to_owned()
+                } else {
+                    "The game is starting. Its shaders were not prepared: it builds them at its menu first (20 to 30 minutes after an update).".to_owned()
+                };
             }
             Err(e) => self.note = e,
         }
@@ -357,6 +506,9 @@ impl App {
                 if tab == Tab::Mods {
                     self.refresh_mods();
                 }
+                if tab == Tab::Graphics && self.game_edits.is_empty() {
+                    self.load_game_settings();
+                }
             }
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -365,6 +517,8 @@ impl App {
                 ui.add_space(16.0);
                 if self.game.is_some() {
                     look::chip(ui, GOOD, "Game running");
+                } else if self.preparing.is_some() {
+                    look::chip(ui, WARN, "Preparing shaders");
                 } else if self.ready() {
                     look::chip(ui, GOOD, "Ready to play");
                 } else {
@@ -391,6 +545,7 @@ impl App {
         look::title(ui, "Play", "");
         let ready = self.ready();
         let running = self.game.is_some();
+        let busy = self.engine_busy();
         look::card(ui, |ui| {
             look::section(ui, "Console");
             ui.horizontal(|ui| {
@@ -421,7 +576,7 @@ impl App {
             ui.horizontal(|ui| {
                 let label = if running { "RUNNING" } else { "PLAY" };
                 let button = look::primary(label, 26.0).min_size(egui::vec2(220.0, 62.0));
-                if ui.add_enabled(ready && !running, button).clicked() {
+                if ui.add_enabled(ready && !busy, button).clicked() {
                     self.play();
                 }
                 ui.add_space(8.0);
@@ -457,6 +612,9 @@ impl App {
                 });
             }
         });
+
+        self.shaders_card(ui);
+        self.pc_card(ui);
 
         look::card(ui, |ui| {
             look::section(ui, "Last session");
@@ -508,6 +666,599 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The Play page's card on the shaders: ready, to prepare, or the
+    /// preload run's progress.
+    fn shaders_card(&mut self, ui: &mut egui::Ui) {
+        let ready_to_start = self.ready();
+        let running = self.game.is_some();
+        let state = self.shader_state();
+        let (ready, listed) = (state.ready, state.listed);
+        let mut start = false;
+        let mut stop = false;
+        look::card(ui, |ui| {
+            look::section(ui, "Shaders");
+            if let Some(p) = &self.preparing {
+                let progress = prepare::Progress::read(&self.root).unwrap_or_default();
+                let elapsed = p.began.elapsed();
+                let fraction = progress.fraction();
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .fill(RED)
+                        .desired_height(14.0)
+                        .animate(true),
+                );
+                let line = if progress.saving {
+                    "All made: writing the last of them to disk...".to_owned()
+                } else if progress.of + progress.shaders_of == 0 {
+                    "Starting the game's loader...".to_owned()
+                } else {
+                    format!(
+                        "{:.0}%  ·  {} of {} pipelines  ·  {} of {} shaders",
+                        fraction * 100.0,
+                        progress.made,
+                        progress.of,
+                        progress.shaders_made,
+                        progress.shaders_of
+                    )
+                };
+                ui.label(line);
+                let mut times = format!("Running for {}", prepare::minutes(elapsed));
+                if let Some(left) = progress.left(elapsed) {
+                    times.push_str(&format!("  ·  about {} left", prepare::minutes(left)));
+                }
+                ui.label(RichText::new(times).small().color(WEAK));
+                ui.label(
+                    RichText::new("The game's window shows its menu with the same bar meanwhile. Leave it: it closes by itself.")
+                        .small()
+                        .color(WEAK),
+                );
+                if ui.button("Stop preparing").clicked() {
+                    stop = true;
+                }
+                return;
+            }
+            if !listed {
+                look::chip(ui, WEAK, "Nothing to prepare yet");
+                ui.label(
+                    RichText::new("The game lists its shaders the first time it runs; its first start builds them at the menu. From then on they can be prepared here.")
+                        .small()
+                        .color(WEAK),
+                );
+                return;
+            }
+            if ready {
+                look::chip(ui, GOOD, "Ready: the game starts without building shaders");
+                return;
+            }
+            ui.horizontal(|ui| {
+                look::chip(ui, WARN, "Not prepared for this engine and these settings");
+            });
+            ui.label(
+                RichText::new("Prepare them now so the game starts straight away: 20 to 30 minutes after an update, a minute or two when little changed.")
+                    .small()
+                    .color(WEAK),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add_enabled(
+                    ready_to_start && !running,
+                    look::primary("Prepare shaders", 15.0),
+                )
+                .clicked()
+            {
+                start = true;
+            }
+        });
+        if start {
+            self.start_prepare();
+        }
+        if stop && let Some(p) = &mut self.preparing {
+            let _ = p.run.child.kill();
+        }
+    }
+
+    /// The Play page's card on this PC and the recommended settings.
+    fn pc_card(&mut self, ui: &mut egui::Ui) {
+        let detected = self.detected_pc();
+        let mut open = false;
+        look::card(ui, |ui| {
+            look::section(ui, "This PC");
+            match &detected {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Reading this PC...");
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(format!("Could not read this PC: {e}")).color(WARN));
+                }
+                Some(Ok(pc)) => {
+                    ui.label(pc_line(pc));
+                    let rows =
+                        pc::rows(pc::picks(pc, self.profile), &self.settings, &self.game_text);
+                    let differ = rows.iter().filter(|r| r.differs).count();
+                    ui.horizontal(|ui| {
+                        if differ == 0 {
+                            look::chip(ui, GOOD, "Your settings match the recommended config");
+                        } else {
+                            look::chip(
+                                ui,
+                                WARN,
+                                &format!(
+                                    "{differ} setting{} differ from the recommended config",
+                                    if differ == 1 { "" } else { "s" }
+                                ),
+                            );
+                        }
+                        if ui.button("Open PC check").clicked() {
+                            open = true;
+                        }
+                    });
+                }
+            }
+        });
+        if open {
+            self.tab = Tab::PcCheck;
+        }
+    }
+
+    fn pc_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        look::title(
+            ui,
+            "PC check",
+            "What this PC is, and the settings Velox recommends for it before you start the game.",
+        );
+        let detected = self.detected_pc();
+        let busy = self.engine_busy();
+        look::card(ui, |ui| {
+            look::section(ui, "This PC");
+            match &detected {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Reading this PC...");
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.label(RichText::new(format!("Could not read this PC: {e}")).color(WARN));
+                }
+                Some(Ok(pc)) => {
+                    egui::Grid::new("pc")
+                        .num_columns(2)
+                        .spacing([24.0, 8.0])
+                        .min_col_width(150.0)
+                        .show(ui, |ui| {
+                            let display = pc.display.map_or_else(
+                                || "not known".to_owned(),
+                                |(w, h, hz)| {
+                                    let mut d = format!("{w} x {h}");
+                                    if hz > 0 {
+                                        d.push_str(&format!(", {hz} Hz"));
+                                    }
+                                    if pc.hdr {
+                                        d.push_str(", HDR on");
+                                    }
+                                    d
+                                },
+                            );
+                            let card = if pc.vram_mb > 0 {
+                                format!("{}  ({} GB)", pc.gpu, pc.vram_gb())
+                            } else {
+                                pc.gpu.clone()
+                            };
+                            let cpu = match (pc.cpu.is_empty(), pc.threads) {
+                                (false, 0) => pc.cpu.clone(),
+                                (false, n) => format!("{}  ({n} threads)", pc.cpu),
+                                (true, n) => format!("{n} threads"),
+                            };
+                            for (key, value) in [
+                                ("Graphics card", card),
+                                ("Processor", cpu),
+                                ("Memory", format!("{} GB", pc.ram_gb)),
+                                ("Display", display),
+                                ("System", pc.os.clone()),
+                            ] {
+                                look::key(ui, key);
+                                ui.label(value);
+                                ui.end_row();
+                            }
+                        });
+                }
+            }
+            if ui
+                .add_enabled(detected.is_some(), egui::Button::new("Scan again"))
+                .clicked()
+            {
+                self.scan_pc(ctx);
+            }
+        });
+        let Some(Ok(pc)) = detected else {
+            return;
+        };
+        let rows = pc::rows(
+            pc::picks(&pc, self.profile),
+            &self.settings,
+            &self.game_text,
+        );
+        let mut apply = false;
+        look::card(ui, |ui| {
+            look::section(ui, "Recommended config");
+            ui.horizontal(|ui| {
+                for (profile, name, about) in [
+                    (
+                        pc::Profile::Recommended,
+                        "Recommended",
+                        "sharp textures, every effect",
+                    ),
+                    (
+                        pc::Profile::MoreFps,
+                        "More FPS",
+                        "costly effects turned down",
+                    ),
+                ] {
+                    let selected = self.profile == profile;
+                    let text = RichText::new(format!("{name}\n{about}")).color(if selected {
+                        TEXT
+                    } else {
+                        WEAK
+                    });
+                    if ui
+                        .add(
+                            egui::Button::new(text)
+                                .min_size(egui::vec2(220.0, 48.0))
+                                .selected(selected),
+                        )
+                        .clicked()
+                    {
+                        self.profile = profile;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            egui::Grid::new("picks")
+                .num_columns(4)
+                .striped(true)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("");
+                    look::key(ui, "Setting");
+                    look::key(ui, "Now");
+                    look::key(ui, "Recommended");
+                    ui.end_row();
+                    for row in &rows {
+                        let key = row.pick.key;
+                        if row.differs {
+                            let mut on = !self.pc_skip.contains(key);
+                            if ui
+                                .push_id(key, |ui| ui.checkbox(&mut on, ""))
+                                .inner
+                                .changed()
+                            {
+                                if on {
+                                    self.pc_skip.remove(key);
+                                } else {
+                                    self.pc_skip.insert(key);
+                                }
+                            }
+                        } else {
+                            // Already set: a green dot where the tick box would be.
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                            ui.painter().circle_filled(rect.center(), 4.5, GOOD);
+                        }
+                        let place = match row.pick.place {
+                            pc::Place::Launcher => "Settings tab",
+                            pc::Place::Game => "Graphics tab, F10 in game",
+                        };
+                        ui.label(row.pick.name)
+                            .on_hover_text(format!("{}\n\n({place})", row.pick.why));
+                        ui.label(RichText::new(&row.now).color(if row.differs {
+                            WEAK
+                        } else {
+                            GOOD
+                        }));
+                        ui.label(RichText::new(&row.pick.value).color(if row.differs {
+                            TEXT
+                        } else {
+                            GOOD
+                        }))
+                        .on_hover_text(row.pick.why);
+                        ui.end_row();
+                    }
+                });
+            let chosen = rows
+                .iter()
+                .filter(|r| r.differs && !self.pc_skip.contains(r.pick.key))
+                .count();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let label = match chosen {
+                    0 => "Nothing to change".to_owned(),
+                    1 => "Apply 1 change".to_owned(),
+                    n => format!("Apply {n} changes"),
+                };
+                if ui
+                    .add_enabled(chosen > 0 && !busy, look::primary(&label, 15.0))
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if busy {
+                    ui.label(RichText::new("Close the game first.").color(WARN));
+                } else {
+                    ui.label(
+                        RichText::new("Hover a setting for why. Untick what you want to keep.")
+                            .small()
+                            .color(WEAK),
+                    );
+                }
+            });
+        });
+        let advice = pc::advice(&pc, self.gpu_pref);
+        if !advice.is_empty() {
+            look::card(ui, |ui| {
+                look::section(ui, "Also");
+                for line in advice {
+                    ui.label(RichText::new(format!("•  {line}")).color(WEAK));
+                }
+            });
+        }
+        if apply {
+            self.apply_picks(&rows);
+        }
+    }
+
+    /// Writes the ticked recommended settings that differ: the launcher's
+    /// to `velox.ini`, the game's to its `settings.ini`.
+    fn apply_picks(&mut self, rows: &[pc::Row]) {
+        let chosen: Vec<&pc::Row> = rows
+            .iter()
+            .filter(|r| r.differs && !self.pc_skip.contains(r.pick.key))
+            .collect();
+        let mut game: Vec<(String, String)> = Vec::new();
+        for row in &chosen {
+            match row.pick.place {
+                pc::Place::Launcher => {
+                    pc::apply_launcher(&mut self.settings, row.pick.key, &row.pick.value);
+                    if row.pick.key == "stream_budget"
+                        && let Some(mb) = self.settings.stream_budget_mb
+                    {
+                        self.custom_budget = mb;
+                    }
+                }
+                pc::Place::Game => game.push((row.pick.key.to_owned(), row.pick.value.clone())),
+            }
+        }
+        let mut problems = Vec::new();
+        if let Err(e) = config::save(&self.root, &self.settings) {
+            problems.push(format!("velox.ini: {e}"));
+        } else {
+            self.saved = self.settings.clone();
+        }
+        if !game.is_empty() {
+            match &self.game_path {
+                Some(path) => {
+                    if let Err(e) = game_settings::write(path, &game) {
+                        problems.push(format!("{}: {e}", path.display()));
+                    } else {
+                        let _ = game_settings::mark_recommendation_done(path);
+                    }
+                }
+                None => problems.push(
+                    "the game's settings file: pick the game folder on the Setup tab first"
+                        .to_owned(),
+                ),
+            }
+        }
+        self.load_game_settings();
+        self.shaders = None;
+        self.note = if problems.is_empty() {
+            format!(
+                "Applied {} recommended setting{}. They are used at the next start.",
+                chosen.len(),
+                if chosen.len() == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("Could not write {}", problems.join("; "))
+        };
+    }
+
+    fn graphics_tab(&mut self, ui: &mut egui::Ui) {
+        look::title(
+            ui,
+            "Graphics",
+            "The game's own options, the same as F10 in game. Saved to its settings file and used at the next start.",
+        );
+        let busy = self.engine_busy();
+        if self.game_sections.is_empty() {
+            look::card(ui, |ui| {
+                look::section(ui, "Not there yet");
+                ui.label(match &self.game_path {
+                    Some(p) => format!(
+                        "The game makes its settings file at its first start ({}). Start it once, then come back. The PC check can still set the recommended ones now.",
+                        p.display()
+                    ),
+                    None => "Pick the game folder on the Setup tab first.".to_owned(),
+                });
+                if ui.button("Look again").clicked() {
+                    self.load_game_settings();
+                }
+            });
+            return;
+        }
+        let vars = launch::variables(&self.root, &self.settings);
+        let launcher_names: Vec<&str> = config::engine_env(&self.settings)
+            .into_iter()
+            .filter(|(_, v)| v.is_some())
+            .map(|(n, _)| n)
+            .collect();
+        let mut save = false;
+        ui.horizontal(|ui| {
+            let changed = !self.game_edits.is_empty();
+            if ui
+                .add_enabled(changed && !busy, look::primary("Save", 15.0))
+                .clicked()
+            {
+                save = true;
+            }
+            if ui
+                .add_enabled(changed, egui::Button::new("Undo changes"))
+                .clicked()
+            {
+                self.game_edits.clear();
+            }
+            ui.add_space(12.0);
+            ui.label(RichText::new("Find").color(WEAK));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.graphics_filter)
+                    .hint_text("shadow, water, fov...")
+                    .desired_width(220.0),
+            );
+            if !self.graphics_filter.is_empty() && ui.button("Clear").clicked() {
+                self.graphics_filter.clear();
+            }
+        });
+        if busy {
+            ui.label(
+                RichText::new("The game is running: change these in it with F10.").color(WARN),
+            );
+        } else if !self.game_edits.is_empty() {
+            ui.label(
+                RichText::new(format!(
+                    "{} unsaved change{}",
+                    self.game_edits.len(),
+                    if self.game_edits.len() == 1 { "" } else { "s" }
+                ))
+                .color(WARN),
+            );
+        }
+        if save {
+            self.save_game_settings();
+            return;
+        }
+        ui.add_space(6.0);
+        let filter = self.graphics_filter.trim().to_lowercase();
+        let mut edits = std::mem::take(&mut self.game_edits);
+        for section in &self.game_sections {
+            let shown: Vec<&game_settings::GameOption> = section
+                .options
+                .iter()
+                .filter(|o| {
+                    filter.is_empty()
+                        || o.title.to_lowercase().contains(&filter)
+                        || o.key.contains(&filter)
+                        || o.about.to_lowercase().contains(&filter)
+                })
+                .collect();
+            if shown.is_empty() {
+                continue;
+            }
+            look::card(ui, |ui| {
+                let open = section.name != "layer" || !filter.is_empty();
+                egui::CollapsingHeader::new(
+                    RichText::new(section.title().to_uppercase())
+                        .font(egui::FontId::new(13.0, look::bold()))
+                        .color(look::RED_LIGHT),
+                )
+                .id_salt(&section.name)
+                .default_open(open)
+                .open((!filter.is_empty()).then_some(true))
+                .show(ui, |ui| {
+                    if !section.about.is_empty() {
+                        ui.label(RichText::new(&section.about).small().color(WEAK));
+                    }
+                    egui::Grid::new(("graphics", &section.name))
+                        .num_columns(3)
+                        .spacing([18.0, 7.0])
+                        .min_col_width(150.0)
+                        .show(ui, |ui| {
+                            for option in shown {
+                                let hover = if option.about.is_empty() {
+                                    option.when.clone()
+                                } else {
+                                    format!("{}\n\n{}", option.about, option.when)
+                                };
+                                ui.label(RichText::new(&option.title).color(WEAK))
+                                    .on_hover_text(&hover);
+                                let locked = option.env.as_deref().and_then(|name| {
+                                    launch::variable(&vars, name).map(|v| (name, v))
+                                });
+                                if let Some((name, value)) = locked {
+                                    ui.label(value);
+                                    let from = if launcher_names.contains(&name) {
+                                        "set on the Settings tab"
+                                    } else {
+                                        "set in extra.env"
+                                    };
+                                    ui.label(RichText::new(from).small().color(WEAK))
+                                        .on_hover_text(format!("{name} wins over this option."));
+                                } else {
+                                    let saved = option.value.clone();
+                                    let mut value = edits
+                                        .get(&option.key)
+                                        .cloned()
+                                        .unwrap_or_else(|| saved.clone());
+                                    let changed = value != saved;
+                                    ui.add_enabled_ui(!busy, |ui| {
+                                        egui::ComboBox::from_id_salt(("opt", &option.key))
+                                            .selected_text(RichText::new(&value).color(
+                                                if changed { look::RED_LIGHT } else { TEXT },
+                                            ))
+                                            .width(170.0)
+                                            .show_ui(ui, |ui| {
+                                                for v in &option.values {
+                                                    ui.selectable_value(&mut value, v.clone(), v);
+                                                }
+                                                if !option.values.contains(&saved) {
+                                                    ui.selectable_value(
+                                                        &mut value,
+                                                        saved.clone(),
+                                                        &saved,
+                                                    );
+                                                }
+                                            })
+                                            .response
+                                            .on_hover_text(&hover);
+                                    });
+                                    if value == saved {
+                                        edits.remove(&option.key);
+                                    } else {
+                                        edits.insert(option.key.clone(), value);
+                                    }
+                                    let when = if option.at_next_start() {
+                                        "next start"
+                                    } else {
+                                        "live in game"
+                                    };
+                                    ui.label(RichText::new(when).small().color(WEAK));
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+            });
+        }
+        self.game_edits = edits;
+    }
+
+    fn save_game_settings(&mut self) {
+        let Some(path) = self.game_path.clone() else {
+            return;
+        };
+        let changes: Vec<(String, String)> =
+            std::mem::take(&mut self.game_edits).into_iter().collect();
+        self.note = match game_settings::write(&path, &changes) {
+            Ok(()) => format!(
+                "Saved {} game setting{}.",
+                changes.len(),
+                if changes.len() == 1 { "" } else { "s" }
+            ),
+            Err(e) => format!("Could not write {}: {e}", path.display()),
+        };
+        self.load_game_settings();
     }
 
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
@@ -718,7 +1469,7 @@ impl App {
             "Mods",
             "Velox comes without mods. Download the mods you want yourself, then add them here.",
         );
-        let running = self.game.is_some();
+        let running = self.engine_busy();
         look::card(ui, |ui| {
             look::section(ui, "Mods folder");
             let mut load = self.settings.mods;
@@ -1007,7 +1758,7 @@ impl App {
             "Updates from GitHub, and the builds kept on this PC.",
         );
         let busy = self.busy();
-        let running = self.game.is_some();
+        let running = self.engine_busy();
         look::card(ui, |ui| {
             look::section(ui, "Updates");
             ui.label(format!(
@@ -1192,6 +1943,27 @@ impl App {
     }
 }
 
+/// This PC in one line: card and memory, processor, system memory.
+fn pc_line(pc: &pc::Pc) -> String {
+    let mut parts = Vec::new();
+    if !pc.gpu.is_empty() {
+        parts.push(if pc.vram_mb > 0 {
+            format!("{} {} GB", pc.gpu, pc.vram_gb())
+        } else {
+            pc.gpu.clone()
+        });
+    }
+    if !pc.cpu.is_empty() {
+        parts.push(pc.cpu.clone());
+    } else if pc.threads > 0 {
+        parts.push(format!("{} threads", pc.threads));
+    }
+    if pc.ram_gb > 0 {
+        parts.push(format!("{} GB RAM", pc.ram_gb));
+    }
+    parts.join("  ·  ")
+}
+
 impl eframe::App for App {
     fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root_ui.ctx().clone();
@@ -1200,14 +1972,46 @@ impl eframe::App for App {
             self.game = None;
             self.started = None;
             self.session = logs::last_session(&self.root);
+            // A start that built every listed pipeline leaves them ready.
+            if let Some(fingerprint) = self.play_fingerprint.take()
+                && prepare::log_says_built(&self.root.join("logs").join("play.log"))
+            {
+                prepare::mark_ready(&self.root, &fingerprint);
+            }
+            self.load_game_settings();
+            self.shaders = None;
             self.note = if code == 0 {
                 "The game closed.".to_owned()
             } else {
                 format!("The game ended with code {code}. See logs\\play.log.")
             };
         }
+        if let Some(code) = self.preparing.as_mut().and_then(|p| {
+            p.run
+                .poll()
+                .map(|code| (code, p.fingerprint.clone(), p.began.elapsed()))
+        }) {
+            let (code, fingerprint, took) = code;
+            self.preparing = None;
+            self.shaders = None;
+            let _ = std::fs::remove_file(prepare::progress_file(&self.root));
+            self.note = if code == 0 {
+                prepare::mark_ready(&self.root, &fingerprint);
+                format!(
+                    "Shaders prepared in {}: the game starts without building them.",
+                    prepare::minutes(took)
+                )
+            } else {
+                format!(
+                    "Preparing stopped (code {code}). The shaders made so far are kept. See logs\\prepare.log."
+                )
+            };
+        }
         if self.game.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+        if self.preparing.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let finished = self
             .job
@@ -1271,6 +2075,8 @@ impl eframe::App for App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| match self.tab {
                         Tab::Play => self.play_tab(ui),
+                        Tab::PcCheck => self.pc_tab(ui, ctx),
+                        Tab::Graphics => self.graphics_tab(ui),
                         Tab::Settings => self.settings_tab(ui),
                         Tab::Mods => self.mods_tab(ui),
                         Tab::Setup => self.setup_tab(ui, ctx),
