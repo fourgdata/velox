@@ -164,6 +164,8 @@ struct App {
     play_fingerprint: Option<String>,
     shaders: Option<ShaderState>,
     console: ConsoleView,
+    /// When the page shown was picked, for its fade-in.
+    page_at: Instant,
 }
 
 impl App {
@@ -212,6 +214,7 @@ impl App {
                 lines: Vec::new(),
                 read_at: None,
             },
+            page_at: Instant::now(),
             root,
         };
         if !app.root.join("velox.ini").is_file() {
@@ -473,6 +476,9 @@ impl App {
 
     /// Shows `tab`, reading what it shows when it needs a fresh look.
     fn select(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.page_at = Instant::now();
+        }
         self.tab = tab;
         match tab {
             Tab::Mods => self.refresh_mods(),
@@ -517,14 +523,19 @@ impl App {
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (tab, name) in TABS {
-                let mut label = name.to_owned();
-                if tab == Tab::Mods && self.settings.mods && self.mods_on() > 0 {
-                    label = format!("{name} {}", self.mods_on());
-                }
-                if look::tab(ui, &label, self.tab == tab).clicked() {
-                    picked = Some(tab);
-                }
+            let labels: Vec<String> = TABS
+                .iter()
+                .map(|(tab, name)| {
+                    if *tab == Tab::Mods && self.settings.mods && self.mods_on() > 0 {
+                        format!("{name} {}", self.mods_on())
+                    } else {
+                        (*name).to_owned()
+                    }
+                })
+                .collect();
+            let shown = TABS.iter().position(|(t, _)| *t == self.tab).unwrap_or(0);
+            if let Some(i) = look::tabs(ui, "pages", &labels, shown) {
+                picked = Some(TABS[i].0);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(16.0);
@@ -538,13 +549,14 @@ impl App {
                         .add(look::outlined("Stop preparing").min_size(egui::vec2(0.0, 32.0)))
                         .clicked();
                 } else {
-                    play = ui
-                        .add_enabled(
+                    play = look::glowing(ui, |ui| {
+                        ui.add_enabled(
                             ready && !busy,
                             look::primary("PLAY", 15.5).min_size(egui::vec2(104.0, 32.0)),
                         )
-                        .on_disabled_hover_text("Finish the Setup tab first.")
-                        .clicked();
+                    })
+                    .on_disabled_hover_text("Finish the Setup tab first.")
+                    .clicked();
                     if listed && !shaders_ready {
                         prepare = ui
                             .add_enabled(
@@ -561,6 +573,26 @@ impl App {
             });
         });
         ui.add_space(10.0);
+        let bar = ui.max_rect();
+        if self.preparing.is_some() {
+            // A thin bar along the bottom edge while the shaders are made.
+            let fraction = prepare::Progress::read(&self.root)
+                .unwrap_or_default()
+                .fraction();
+            let fraction = ui.ctx().animate_value_with_time(
+                ui.scope_id().with("prepare-strip"),
+                fraction,
+                0.45,
+            );
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(bar.left(), bar.bottom() - 3.0),
+                bar.right_bottom(),
+            );
+            look::progress_in(ui.painter(), strip, fraction, ui.input(|i| i.time));
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+        } else {
+            look::accent_line(ui.painter(), bar.left(), bar.right(), bar.bottom() - 0.5);
+        }
         if let Some(tab) = picked {
             self.select(tab);
         }
@@ -618,7 +650,7 @@ impl App {
                 }
                 ui.label(RichText::new(versions).small().color(WEAK));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    look::chip(ui, color, &state);
+                    look::chip_pulsing(ui, color, &state, self.preparing.is_some());
                     if job.0 {
                         ui.spinner();
                     }
@@ -679,11 +711,19 @@ impl App {
         let mut copy = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            for (f, name) in console::FILTERS {
-                let count = self.console.lines.iter().filter(|l| l.shown(f)).count();
-                if look::tab(ui, &format!("{name}  {count}"), filter == f).clicked() {
-                    self.console.filter = f;
-                }
+            let labels: Vec<String> = console::FILTERS
+                .iter()
+                .map(|(f, name)| {
+                    let count = self.console.lines.iter().filter(|l| l.shown(*f)).count();
+                    format!("{name}  {count}")
+                })
+                .collect();
+            let at = console::FILTERS
+                .iter()
+                .position(|(f, _)| *f == filter)
+                .unwrap_or(0);
+            if let Some(i) = look::tabs(ui, "console-filters", &labels, at) {
+                self.console.filter = console::FILTERS[i].0;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -806,7 +846,9 @@ impl App {
             ui.horizontal(|ui| {
                 let label = if running { "RUNNING" } else { "PLAY" };
                 let button = look::primary(label, 26.0).min_size(egui::vec2(220.0, 62.0));
-                if ui.add_enabled(ready && !busy, button).clicked() {
+                if look::glowing(ui, |ui| ui.add_enabled(ready && !busy && !running, button))
+                    .clicked()
+                {
                     self.play();
                 }
                 ui.add_space(8.0);
@@ -913,12 +955,7 @@ impl App {
                 let progress = prepare::Progress::read(&self.root).unwrap_or_default();
                 let elapsed = p.began.elapsed();
                 let fraction = progress.fraction();
-                ui.add(
-                    egui::ProgressBar::new(fraction)
-                        .fill(RED)
-                        .desired_height(14.0)
-                        .animate(true),
-                );
+                look::progress(ui, fraction, 12.0);
                 let line = if progress.saving {
                     "All made: writing the last of them to disk...".to_owned()
                 } else if progress.of + progress.shaders_of == 0 {
@@ -2291,6 +2328,14 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(28, 16)),
             )
             .show(root_ui, |ui| {
+                // A new page fades in and rises into place.
+                let t = self.page_at.elapsed().as_secs_f32() / 0.24;
+                if t < 1.0 {
+                    let e = look::ease_out(t);
+                    ui.multiply_opacity(e);
+                    ui.add_space((1.0 - e) * 14.0);
+                    ctx.request_repaint();
+                }
                 if self.tab == Tab::Console {
                     self.console_tab(ui);
                     return;
