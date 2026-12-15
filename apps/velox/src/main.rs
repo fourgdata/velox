@@ -4,6 +4,7 @@
 
 mod builds;
 mod config;
+mod console;
 mod controls;
 mod game_settings;
 mod launch;
@@ -68,7 +69,7 @@ fn pick_mod_files() -> Option<Vec<PathBuf>> {
     None
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Tab {
     Play,
     PcCheck,
@@ -77,10 +78,11 @@ enum Tab {
     Mods,
     Setup,
     Builds,
+    Console,
     About,
 }
 
-const TABS: [(Tab, &str); 8] = [
+const TABS: [(Tab, &str); 9] = [
     (Tab::Play, "Play"),
     (Tab::PcCheck, "PC check"),
     (Tab::Graphics, "Graphics"),
@@ -88,6 +90,7 @@ const TABS: [(Tab, &str); 8] = [
     (Tab::Mods, "Mods"),
     (Tab::Setup, "Setup"),
     (Tab::Builds, "Builds"),
+    (Tab::Console, "Console"),
     (Tab::About, "About"),
 ];
 
@@ -105,6 +108,16 @@ struct ShaderState {
     ready: bool,
     listed: bool,
     at: Instant,
+}
+
+/// The Console page's state: the log shown and how.
+struct ConsoleView {
+    filter: console::Filter,
+    /// Keep the newest line in view.
+    follow: bool,
+    file: Option<PathBuf>,
+    lines: Vec<console::Line>,
+    read_at: Option<Instant>,
 }
 
 /// Work done off the window's thread (downloads, administrator prompts).
@@ -150,6 +163,7 @@ struct App {
     /// ready if its start built them all.
     play_fingerprint: Option<String>,
     shaders: Option<ShaderState>,
+    console: ConsoleView,
 }
 
 impl App {
@@ -191,6 +205,13 @@ impl App {
             preparing: None,
             play_fingerprint: None,
             shaders: None,
+            console: ConsoleView {
+                filter: console::Filter::All,
+                follow: true,
+                file: None,
+                lines: Vec::new(),
+                read_at: None,
+            },
             root,
         };
         if !app.root.join("velox.ini").is_file() {
@@ -310,13 +331,13 @@ impl App {
     }
 
     fn save(&mut self) {
-        match config::save(&self.root, &self.settings) {
-            Ok(()) => {
-                self.saved = self.settings.clone();
-                self.note = "Settings saved.".to_owned();
-            }
-            Err(e) => self.note = format!("Could not save velox.ini: {e}"),
-        }
+        // Noted as saved either way, so a file that cannot be written is
+        // not tried again on every frame; the next start still uses them.
+        self.saved = self.settings.clone();
+        self.note = match config::save(&self.root, &self.settings) {
+            Ok(()) => "Settings saved.".to_owned(),
+            Err(e) => format!("Could not save velox.ini: {e}"),
+        };
     }
 
     fn busy(&self) -> bool {
@@ -435,110 +456,319 @@ impl App {
         )
     }
 
-    fn side_bar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(18.0);
+    /// The page of the tab shown (all but Console, which scrolls itself).
+    fn page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        match self.tab {
+            Tab::Play => self.play_tab(ui),
+            Tab::PcCheck => self.pc_tab(ui, ctx),
+            Tab::Graphics => self.graphics_tab(ui),
+            Tab::Settings => self.settings_tab(ui),
+            Tab::Mods => self.mods_tab(ui),
+            Tab::Setup => self.setup_tab(ui, ctx),
+            Tab::Builds => self.builds_tab(ui, ctx),
+            Tab::Console => self.console_tab(ui),
+            Tab::About => self.about_tab(ui),
+        }
+    }
+
+    /// Shows `tab`, reading what it shows when it needs a fresh look.
+    fn select(&mut self, tab: Tab) {
+        self.tab = tab;
+        match tab {
+            Tab::Mods => self.refresh_mods(),
+            Tab::Graphics if self.game_edits.is_empty() => self.load_game_settings(),
+            Tab::Console => self.console.read_at = None,
+            _ => {}
+        }
+    }
+
+    /// The bar along the top: the logo, the pages as tabs, and the main
+    /// actions (Prepare shaders and Play, or Stop while something runs).
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            if let Some(logo) = &self.logo {
+                ui.image((logo.id(), egui::vec2(30.0, 30.0)));
+            }
+            ui.label(
+                RichText::new("VELOX")
+                    .font(egui::FontId::new(21.0, look::bold()))
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new(format!("Launcher {VERSION}"))
+                    .small()
+                    .color(WEAK),
+            );
+        });
+        ui.add_space(10.0);
+        let ready = self.ready();
+        let busy = self.engine_busy();
+        let (shaders_ready, listed) = {
+            let state = self.shader_state();
+            (state.ready, state.listed)
+        };
+        let mut picked = None;
+        let mut play = false;
+        let mut prepare = false;
+        let mut stop_game = false;
+        let mut stop_prepare = false;
         ui.horizontal(|ui| {
             ui.add_space(14.0);
-            if let Some(logo) = &self.logo {
-                ui.image((logo.id(), egui::vec2(40.0, 40.0)));
-            }
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new("VELOX")
-                        .font(egui::FontId::new(22.0, look::bold()))
-                        .color(TEXT),
-                );
-                ui.label(
-                    RichText::new(format!("Launcher {VERSION}"))
-                        .small()
-                        .color(WEAK),
-                );
-            });
-        });
-        ui.add_space(22.0);
-        for (tab, name) in TABS {
-            let selected = self.tab == tab;
-            let (rect, response) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
-            let painter = ui.painter();
-            if selected {
-                painter.rect_filled(rect, 0.0, look::RAISED);
-                painter.rect_filled(
-                    egui::Rect::from_min_size(rect.min, egui::vec2(4.0, rect.height())),
-                    0.0,
-                    RED,
-                );
-            } else if response.hovered() {
-                painter.rect_filled(rect, 0.0, look::CARD);
-            }
-            let color = if selected || response.hovered() {
-                TEXT
-            } else {
-                WEAK
-            };
-            let font = if selected {
-                egui::FontId::new(15.5, look::bold())
-            } else {
-                egui::FontId::proportional(15.5)
-            };
-            painter.text(
-                rect.left_center() + egui::vec2(24.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                name,
-                font,
-                color,
-            );
-            if tab == Tab::Mods && self.mods_on() > 0 && self.settings.mods {
-                painter.text(
-                    rect.right_center() - egui::vec2(18.0, 0.0),
-                    egui::Align2::RIGHT_CENTER,
-                    self.mods_on().to_string(),
-                    egui::FontId::proportional(12.5),
-                    WEAK,
-                );
-            }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.tab = tab;
-                if tab == Tab::Mods {
-                    self.refresh_mods();
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (tab, name) in TABS {
+                let mut label = name.to_owned();
+                if tab == Tab::Mods && self.settings.mods && self.mods_on() > 0 {
+                    label = format!("{name} {}", self.mods_on());
                 }
-                if tab == Tab::Graphics && self.game_edits.is_empty() {
-                    self.load_game_settings();
+                if look::tab(ui, &label, self.tab == tab).clicked() {
+                    picked = Some(tab);
                 }
             }
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(14.0);
-            ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(16.0);
+                ui.spacing_mut().item_spacing.x = 8.0;
                 if self.game.is_some() {
-                    look::chip(ui, GOOD, "Game running");
+                    stop_game = ui
+                        .add(look::outlined("Stop the game").min_size(egui::vec2(0.0, 32.0)))
+                        .clicked();
                 } else if self.preparing.is_some() {
-                    look::chip(ui, WARN, "Preparing shaders");
-                } else if self.ready() {
-                    look::chip(ui, GOOD, "Ready to play");
+                    stop_prepare = ui
+                        .add(look::outlined("Stop preparing").min_size(egui::vec2(0.0, 32.0)))
+                        .clicked();
                 } else {
-                    look::chip(ui, WARN, "Setup needed");
+                    play = ui
+                        .add_enabled(
+                            ready && !busy,
+                            look::primary("PLAY", 15.5).min_size(egui::vec2(104.0, 32.0)),
+                        )
+                        .on_disabled_hover_text("Finish the Setup tab first.")
+                        .clicked();
+                    if listed && !shaders_ready {
+                        prepare = ui
+                            .add_enabled(
+                                ready && !busy,
+                                egui::Button::new("Prepare shaders")
+                                    .min_size(egui::vec2(0.0, 32.0)),
+                            )
+                            .on_hover_text(
+                                "Builds the game's shaders now, so it starts straight away.",
+                            )
+                            .clicked();
+                    }
                 }
             });
-            if let Some(engine) = &self.installed {
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Engine: {}",
-                            engine.split(" (").next().unwrap_or(engine)
-                        ))
-                        .small()
-                        .color(WEAK),
-                    );
-                });
-            }
         });
+        ui.add_space(10.0);
+        if let Some(tab) = picked {
+            self.select(tab);
+        }
+        if play {
+            self.play();
+        }
+        if prepare {
+            self.start_prepare();
+        }
+        if stop_game && let Some(run) = &mut self.game {
+            let _ = run.child.kill();
+        }
+        if stop_prepare && let Some(p) = &mut self.preparing {
+            let _ = p.run.child.kill();
+        }
+    }
+
+    /// The bar along the bottom: what Velox is doing, the last message,
+    /// and the launcher's and engine's versions.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let job = self
+            .job
+            .lock()
+            .map(|j| (j.running, j.status.clone()))
+            .unwrap_or_default();
+        let (color, state) = if let Some(started) = self.started
+            && self.game.is_some()
+        {
+            let secs = started.elapsed().as_secs();
+            (GOOD, format!("Game running {}:{:02}", secs / 60, secs % 60))
+        } else if self.preparing.is_some() {
+            let progress = prepare::Progress::read(&self.root).unwrap_or_default();
+            (
+                WARN,
+                format!("Preparing shaders {:.0}%", progress.fraction() * 100.0),
+            )
+        } else if self.ready() {
+            (GOOD, "Ready".to_owned())
+        } else {
+            (WARN, "Setup needed".to_owned())
+        };
+        let message = if !self.note.is_empty() && !job.0 {
+            self.note.clone()
+        } else {
+            job.1
+        };
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut versions = format!("Velox {VERSION}");
+                if let Some(engine) = &self.installed {
+                    versions.push_str(&format!(
+                        "  ·  engine {}",
+                        engine.split(" (").next().unwrap_or(engine)
+                    ));
+                }
+                ui.label(RichText::new(versions).small().color(WEAK));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    look::chip(ui, color, &state);
+                    if job.0 {
+                        ui.spinner();
+                    }
+                    if !message.is_empty() {
+                        ui.add(
+                            egui::Label::new(RichText::new(message).small().color(WEAK)).truncate(),
+                        );
+                    }
+                });
+            });
+        });
+    }
+
+    /// The engine's log as it is written, with filters.
+    fn console_tab(&mut self, ui: &mut egui::Ui) {
+        let running_log = self
+            .game
+            .as_ref()
+            .or(self.preparing.as_ref().map(|p| &p.run))
+            .map(|r| r.log().to_path_buf());
+        let due = self
+            .console
+            .read_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+        if due {
+            self.console.file = console::log_file(&self.root, running_log.as_deref());
+            self.console.lines = self
+                .console
+                .file
+                .as_deref()
+                .map(console::read)
+                .unwrap_or_default();
+            self.console.read_at = Some(Instant::now());
+        }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let about = match &self.console.file {
+            Some(f) => format!(
+                "{}  ·  {} lines{}",
+                f.file_name()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                self.console.lines.len(),
+                if running_log.is_some() {
+                    "  ·  live"
+                } else {
+                    ""
+                }
+            ),
+            None => "No log yet: the game writes logs\\play.log when it starts.".to_owned(),
+        };
+        look::title(ui, "Console", &about);
+        let filter = self.console.filter;
+        let shown: Vec<&console::Line> = self
+            .console
+            .lines
+            .iter()
+            .filter(|l| l.shown(filter))
+            .collect();
+        let mut copy = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (f, name) in console::FILTERS {
+                let count = self.console.lines.iter().filter(|l| l.shown(f)).count();
+                if look::tab(ui, &format!("{name}  {count}"), filter == f).clicked() {
+                    self.console.filter = f;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if ui.button("Open logs folder").clicked() {
+                    let _ = launch::open(&self.root.join("logs"));
+                }
+                copy = ui
+                    .add_enabled(!shown.is_empty(), egui::Button::new("Copy"))
+                    .on_hover_text("Copies the lines shown")
+                    .clicked();
+                look::switch(ui, &mut self.console.follow);
+                ui.label(RichText::new("Auto-scroll").color(WEAK));
+            });
+        });
+        if copy {
+            let text: Vec<String> = shown
+                .iter()
+                .map(|l| {
+                    if l.time.is_empty() {
+                        l.text.clone()
+                    } else {
+                        format!("{} {:5} {}", l.time, level_word(l.level), l.text)
+                    }
+                })
+                .collect();
+            ui.ctx().copy_text(text.join("\n"));
+            self.note = format!("Copied {} lines.", text.len());
+        }
+        ui.add_space(6.0);
+        let row_h = 18.0;
+        egui::Frame::new()
+            .fill(look::CARD)
+            .stroke(egui::Stroke::new(1.0, look::LINE))
+            .corner_radius(4)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                let height = (ui.available_height() - 18.0).max(200.0);
+                let mut area = egui::ScrollArea::both()
+                    .id_salt("console-lines")
+                    .auto_shrink([false, false])
+                    .max_height(height);
+                if self.console.follow {
+                    area = area.stick_to_bottom(true);
+                }
+                area.show_rows(ui, row_h, shown.len(), |ui, range| {
+                    for line in &shown[range] {
+                        ui.horizontal(|ui| {
+                            ui.set_height(row_h);
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let mono = egui::FontId::monospace(12.5);
+                            ui.label(
+                                RichText::new(if line.time.is_empty() {
+                                    "        "
+                                } else {
+                                    &line.time
+                                })
+                                .font(mono.clone())
+                                .color(WEAK),
+                            );
+                            let (word, color) = match line.level {
+                                console::Level::Plain => ("", WEAK),
+                                console::Level::Info => ("INFO", look::WEAK),
+                                console::Level::Warn => ("WARN", WARN),
+                                console::Level::Error => ("ERROR", look::BAD),
+                            };
+                            ui.label(
+                                RichText::new(format!("{word:5}"))
+                                    .font(egui::FontId::new(12.5, look::bold()))
+                                    .color(color),
+                            );
+                            let text_color = match line.level {
+                                console::Level::Warn => WARN,
+                                console::Level::Error => look::BAD,
+                                _ => TEXT,
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&line.text).font(mono).color(text_color),
+                                )
+                                .extend(),
+                            );
+                        });
+                    }
+                });
+            });
     }
 
     fn play_tab(&mut self, ui: &mut egui::Ui) {
@@ -568,10 +798,10 @@ impl App {
                 }
             });
             ui.add_space(4.0);
-            ui.add_enabled(
-                !running,
-                egui::Checkbox::new(&mut self.settings.intro, "Play the intro video"),
-            );
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!running, |ui| look::switch(ui, &mut self.settings.intro));
+                ui.label("Play the intro video");
+            });
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let label = if running { "RUNNING" } else { "PLAY" };
@@ -918,23 +1148,19 @@ impl App {
                 }
             });
             ui.add_space(6.0);
-            egui::Grid::new("picks")
-                .num_columns(4)
-                .striped(true)
-                .spacing([16.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label("");
-                    look::key(ui, "Setting");
-                    look::key(ui, "Now");
-                    look::key(ui, "Recommended");
-                    ui.end_row();
-                    for row in &rows {
-                        let key = row.pick.key;
+            ui.add_space(8.0);
+            for row in &rows {
+                let key = row.pick.key;
+                let place = match row.pick.place {
+                    pc::Place::Launcher => "Settings tab",
+                    pc::Place::Game => "Graphics tab, F10 in game",
+                };
+                ui.push_id(key, |ui| {
+                    look::row(ui, row.pick.name, row.pick.why, |ui| {
                         if row.differs {
                             let mut on = !self.pc_skip.contains(key);
-                            if ui
-                                .push_id(key, |ui| ui.checkbox(&mut on, ""))
-                                .inner
+                            if look::switch(ui, &mut on)
+                                .on_hover_text("Change it when you apply")
                                 .changed()
                             {
                                 if on {
@@ -944,31 +1170,23 @@ impl App {
                                 }
                             }
                         } else {
-                            // Already set: a green dot where the tick box would be.
                             let (rect, _) = ui
-                                .allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                                .allocate_exact_size(egui::vec2(40.0, 22.0), egui::Sense::hover());
                             ui.painter().circle_filled(rect.center(), 4.5, GOOD);
                         }
-                        let place = match row.pick.place {
-                            pc::Place::Launcher => "Settings tab",
-                            pc::Place::Game => "Graphics tab, F10 in game",
-                        };
-                        ui.label(row.pick.name)
-                            .on_hover_text(format!("{}\n\n({place})", row.pick.why));
-                        ui.label(RichText::new(&row.now).color(if row.differs {
-                            WEAK
-                        } else {
-                            GOOD
-                        }));
-                        ui.label(RichText::new(&row.pick.value).color(if row.differs {
-                            TEXT
-                        } else {
-                            GOOD
-                        }))
-                        .on_hover_text(row.pick.why);
-                        ui.end_row();
-                    }
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(&row.pick.value)
+                                .font(egui::FontId::new(14.0, look::bold()))
+                                .color(if row.differs { TEXT } else { GOOD }),
+                        )
+                        .on_hover_text(place);
+                        if row.differs {
+                            ui.label(RichText::new(format!("{}  →", row.now)).color(WEAK));
+                        }
+                    });
                 });
+            }
             let chosen = rows
                 .iter()
                 .filter(|r| r.differs && !self.pc_skip.contains(r.pick.key))
@@ -990,7 +1208,7 @@ impl App {
                     ui.label(RichText::new("Close the game first.").color(WARN));
                 } else {
                     ui.label(
-                        RichText::new("Hover a setting for why. Untick what you want to keep.")
+                        RichText::new("Switch off what you want to keep as it is.")
                             .small()
                             .color(WEAK),
                     );
@@ -1097,20 +1315,6 @@ impl App {
             .collect();
         let mut save = false;
         ui.horizontal(|ui| {
-            let changed = !self.game_edits.is_empty();
-            if ui
-                .add_enabled(changed && !busy, look::primary("Save", 15.0))
-                .clicked()
-            {
-                save = true;
-            }
-            if ui
-                .add_enabled(changed, egui::Button::new("Undo changes"))
-                .clicked()
-            {
-                self.game_edits.clear();
-            }
-            ui.add_space(12.0);
             ui.label(RichText::new("Find").color(WEAK));
             ui.add(
                 egui::TextEdit::singleline(&mut self.graphics_filter)
@@ -1120,6 +1324,21 @@ impl App {
             if !self.graphics_filter.is_empty() && ui.button("Clear").clicked() {
                 self.graphics_filter.clear();
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let changed = !self.game_edits.is_empty();
+                if ui
+                    .add_enabled(changed && !busy, look::primary("Save", 15.0))
+                    .clicked()
+                {
+                    save = true;
+                }
+                if ui
+                    .add_enabled(changed, egui::Button::new("Undo changes"))
+                    .clicked()
+                {
+                    self.game_edits.clear();
+                }
+            });
         });
         if busy {
             ui.label(
@@ -1156,89 +1375,101 @@ impl App {
             if shown.is_empty() {
                 continue;
             }
-            look::card(ui, |ui| {
-                let open = section.name != "layer" || !filter.is_empty();
-                egui::CollapsingHeader::new(
-                    RichText::new(section.title().to_uppercase())
-                        .font(egui::FontId::new(13.0, look::bold()))
-                        .color(look::RED_LIGHT),
-                )
-                .id_salt(&section.name)
-                .default_open(open)
-                .open((!filter.is_empty()).then_some(true))
-                .show(ui, |ui| {
-                    if !section.about.is_empty() {
-                        ui.label(RichText::new(&section.about).small().color(WEAK));
-                    }
-                    egui::Grid::new(("graphics", &section.name))
-                        .num_columns(3)
-                        .spacing([18.0, 7.0])
-                        .min_col_width(150.0)
-                        .show(ui, |ui| {
-                            for option in shown {
-                                let hover = if option.about.is_empty() {
-                                    option.when.clone()
+            ui.add_space(10.0);
+            let open = section.name != "layer" || !filter.is_empty();
+            egui::CollapsingHeader::new(
+                RichText::new(section.title().to_uppercase())
+                    .font(egui::FontId::new(13.0, look::bold()))
+                    .color(look::RED_LIGHT),
+            )
+            .id_salt(&section.name)
+            .default_open(open)
+            .open((!filter.is_empty()).then_some(true))
+            .show_unindented(ui, |ui| {
+                if !section.about.is_empty() {
+                    ui.label(RichText::new(&section.about).small().color(WEAK));
+                    ui.add_space(4.0);
+                }
+                for option in shown {
+                    let when = if option.at_next_start() {
+                        "Next start."
+                    } else {
+                        "Live in game."
+                    };
+                    let about = if option.about.is_empty() {
+                        when.to_owned()
+                    } else {
+                        format!("{}  {when}", option.about)
+                    };
+                    let locked = option
+                        .env
+                        .as_deref()
+                        .and_then(|name| launch::variable(&vars, name).map(|v| (name, v)));
+                    ui.push_id(("opt", &option.key), |ui| {
+                        look::row(ui, &option.title, &about, |ui| {
+                            if let Some((name, value)) = locked {
+                                ui.label(RichText::new(value).color(TEXT));
+                                let from = if launcher_names.contains(&name) {
+                                    "set on the Settings tab:"
                                 } else {
-                                    format!("{}\n\n{}", option.about, option.when)
+                                    "set in extra.env:"
                                 };
-                                ui.label(RichText::new(&option.title).color(WEAK))
-                                    .on_hover_text(&hover);
-                                let locked = option.env.as_deref().and_then(|name| {
-                                    launch::variable(&vars, name).map(|v| (name, v))
-                                });
-                                if let Some((name, value)) = locked {
-                                    ui.label(value);
-                                    let from = if launcher_names.contains(&name) {
-                                        "set on the Settings tab"
-                                    } else {
-                                        "set in extra.env"
-                                    };
-                                    ui.label(RichText::new(from).small().color(WEAK))
-                                        .on_hover_text(format!("{name} wins over this option."));
+                                ui.label(RichText::new(from).small().color(WEAK))
+                                    .on_hover_text(format!("{name} wins over this option."));
+                                return;
+                            }
+                            let saved = option.value.clone();
+                            let mut value = edits
+                                .get(&option.key)
+                                .cloned()
+                                .unwrap_or_else(|| saved.clone());
+                            let switchlike = option.values == ["default", "off", "on"]
+                                && option.values.contains(&saved);
+                            ui.add_enabled_ui(!busy, |ui| {
+                                if switchlike {
+                                    look::segmented(
+                                        ui,
+                                        &mut value,
+                                        &[
+                                            ("default".to_owned(), "Default"),
+                                            ("off".to_owned(), "Off"),
+                                            ("on".to_owned(), "On"),
+                                        ],
+                                    );
                                 } else {
-                                    let saved = option.value.clone();
-                                    let mut value = edits
-                                        .get(&option.key)
-                                        .cloned()
-                                        .unwrap_or_else(|| saved.clone());
-                                    let changed = value != saved;
-                                    ui.add_enabled_ui(!busy, |ui| {
-                                        egui::ComboBox::from_id_salt(("opt", &option.key))
-                                            .selected_text(RichText::new(&value).color(
-                                                if changed { look::RED_LIGHT } else { TEXT },
-                                            ))
-                                            .width(170.0)
-                                            .show_ui(ui, |ui| {
-                                                for v in &option.values {
-                                                    ui.selectable_value(&mut value, v.clone(), v);
-                                                }
-                                                if !option.values.contains(&saved) {
-                                                    ui.selectable_value(
-                                                        &mut value,
-                                                        saved.clone(),
-                                                        &saved,
-                                                    );
-                                                }
-                                            })
-                                            .response
-                                            .on_hover_text(&hover);
-                                    });
-                                    if value == saved {
-                                        edits.remove(&option.key);
-                                    } else {
-                                        edits.insert(option.key.clone(), value);
-                                    }
-                                    let when = if option.at_next_start() {
-                                        "next start"
-                                    } else {
-                                        "live in game"
-                                    };
-                                    ui.label(RichText::new(when).small().color(WEAK));
+                                    egui::ComboBox::from_id_salt("value")
+                                        .selected_text(RichText::new(&value).color(
+                                            if value != saved {
+                                                look::RED_LIGHT
+                                            } else {
+                                                TEXT
+                                            },
+                                        ))
+                                        .width(190.0)
+                                        .show_ui(ui, |ui| {
+                                            for v in &option.values {
+                                                ui.selectable_value(&mut value, v.clone(), v);
+                                            }
+                                            if !option.values.contains(&saved) {
+                                                ui.selectable_value(
+                                                    &mut value,
+                                                    saved.clone(),
+                                                    &saved,
+                                                );
+                                            }
+                                        });
                                 }
-                                ui.end_row();
+                            });
+                            if value == saved {
+                                edits.remove(&option.key);
+                            } else {
+                                ui.label(RichText::new("changed").small().color(look::RED_LIGHT))
+                                    .on_hover_text(format!("Saved now: {saved}"));
+                                edits.insert(option.key.clone(), value);
                             }
                         });
-                });
+                    });
+                }
             });
         }
         self.game_edits = edits;
@@ -1265,202 +1496,196 @@ impl App {
         look::title(
             ui,
             "Settings",
-            "Used at the next start. Upscaler, frame generation and Reflex are in the game's own menu (F10).",
+            "Saved as you change them and used at the next start. Upscaler, frame generation and the game's own options are on the Graphics tab.",
         );
         let s = &mut self.settings;
-        look::card(ui, |ui| {
-            look::section(ui, "Display");
-            egui::Grid::new("display")
-                .num_columns(2)
-                .spacing([24.0, 10.0])
-                .min_col_width(150.0)
-                .show(ui, |ui| {
-                    look::key(ui, "Output resolution");
-                    let shown = s
-                        .resolution
-                        .as_deref()
-                        .and_then(|r| RESOLUTIONS.iter().find(|(v, _)| *v == r).map(|(_, l)| *l))
-                        .unwrap_or("Game setting");
-                    egui::ComboBox::from_id_salt("resolution")
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut s.resolution, None, "Game setting");
-                            for (value, label) in RESOLUTIONS {
-                                ui.selectable_value(
-                                    &mut s.resolution,
-                                    Some(value.to_owned()),
-                                    label,
-                                );
-                            }
-                        });
-                    ui.end_row();
-
-                    look::key(ui, "Render scale");
-                    ui.horizontal(|ui| {
-                        let mut custom = s.render_scale.is_some();
-                        if ui
-                            .radio_value(&mut custom, false, "Game setting (F10)")
-                            .clicked()
-                        {
-                            s.render_scale = None;
-                        }
-                        if ui.radio_value(&mut custom, true, "Override").clicked()
-                            && s.render_scale.is_none()
-                        {
-                            s.render_scale = Some(0.5);
-                        }
-                        if let Some(f) = &mut s.render_scale {
-                            ui.add(egui::Slider::new(f, 0.33..=1.0).fixed_decimals(2));
+        look::group(ui, "Display");
+        look::row(
+            ui,
+            "Output resolution",
+            "The size of the picture sent to the screen. Game setting keeps the game's own.",
+            |ui| {
+                let shown = s
+                    .resolution
+                    .as_deref()
+                    .and_then(|r| RESOLUTIONS.iter().find(|(v, _)| *v == r).map(|(_, l)| *l))
+                    .unwrap_or("Game setting");
+                egui::ComboBox::from_id_salt("resolution")
+                    .selected_text(shown)
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut s.resolution, None, "Game setting");
+                        for (value, label) in RESOLUTIONS {
+                            ui.selectable_value(&mut s.resolution, Some(value.to_owned()), label);
                         }
                     });
-                    ui.end_row();
+            },
+        );
+        look::row(
+            ui,
+            "Render scale",
+            "The share of the output the game draws before upscaling. Game setting follows its menu (F10).",
+            |ui| {
+                if let Some(f) = &mut s.render_scale {
+                    ui.add(egui::Slider::new(f, 0.33..=1.0).fixed_decimals(2));
+                }
+                let mut custom = s.render_scale.is_some();
+                if look::segmented(
+                    ui,
+                    &mut custom,
+                    &[(false, "Game setting"), (true, "Override")],
+                )
+                .changed()
+                {
+                    s.render_scale = custom.then_some(0.5);
+                }
+            },
+        );
+        look::row(
+            ui,
+            "Performance panel",
+            "The frame rate panel in game. F9 shows or hides it.",
+            |ui| {
+                look::segmented(
+                    ui,
+                    &mut s.overlay,
+                    &[
+                        (Overlay::Off, "Off"),
+                        (Overlay::Small, "Small"),
+                        (Overlay::Medium, "Detailed"),
+                    ],
+                );
+            },
+        );
+        look::row(
+            ui,
+            "HDR output",
+            "HDR10, for HDR screens with HDR turned on in Windows.",
+            |ui| look::switch(ui, &mut s.hdr),
+        );
 
-                    look::key(ui, "Performance panel");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut s.overlay, Overlay::Off, "Off");
-                        ui.selectable_value(&mut s.overlay, Overlay::Small, "Small");
-                        ui.selectable_value(&mut s.overlay, Overlay::Medium, "Detailed");
-                        ui.label(RichText::new("F9 in game").small().color(WEAK));
-                    });
-                    ui.end_row();
-
-                    look::key(ui, "HDR output");
-                    ui.checkbox(&mut s.hdr, "HDR10");
-                    ui.end_row();
-                });
-        });
-
-        look::card(ui, |ui| {
-            look::section(ui, "Performance");
-            egui::Grid::new("performance")
-                .num_columns(2)
-                .spacing([24.0, 10.0])
-                .min_col_width(150.0)
-                .show(ui, |ui| {
-                    look::key(ui, "Frame rate cap");
-                    ui.horizontal(|ui| {
-                        for fps in [30, 40, 60] {
-                            ui.selectable_value(&mut s.frame_rate, fps, format!("{fps} fps"));
-                        }
-                    });
-                    ui.end_row();
-
-                    look::key(ui, "Streaming budget");
-                    ui.horizontal(|ui| {
-                        let mut auto = s.stream_budget_mb.is_none();
-                        if ui.radio_value(&mut auto, true, "Automatic").clicked() {
-                            s.stream_budget_mb = None;
-                        }
-                        if ui.radio_value(&mut auto, false, "Fixed").clicked() {
-                            s.stream_budget_mb = Some(self.custom_budget);
-                        }
-                        if let Some(mb) = &mut s.stream_budget_mb {
-                            ui.add(
-                                egui::DragValue::new(mb)
-                                    .range(1000..=8000)
-                                    .speed(50)
-                                    .suffix(" MB"),
-                            );
-                            self.custom_budget = *mb;
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Card memory for the game's textures. On Series S, 4000 MB keeps every texture sharp.",
+        look::group(ui, "Performance");
+        look::row(
+            ui,
+            "Frame rate cap",
+            "The most frames a second the game runs at.",
+            |ui| {
+                look::segmented(
+                    ui,
+                    &mut s.frame_rate,
+                    &[(30, "30 fps"), (40, "40 fps"), (60, "60 fps")],
+                );
+            },
+        );
+        let custom_budget = &mut self.custom_budget;
+        look::row(
+            ui,
+            "Streaming budget",
+            "Card memory for the game's textures. On Series S, 4000 MB keeps every texture sharp.",
+            |ui| {
+                if let Some(mb) = &mut s.stream_budget_mb {
+                    ui.add(
+                        egui::DragValue::new(mb)
+                            .range(1000..=8000)
+                            .speed(50)
+                            .suffix(" MB"),
                     );
-                    ui.end_row();
-
-                    look::key(ui, "CPU cores");
-                    ui.vertical(|ui| {
-                        ui.radio_value(
+                    *custom_budget = *mb;
+                }
+                let mut fixed = s.stream_budget_mb.is_some();
+                if look::segmented(ui, &mut fixed, &[(false, "Automatic"), (true, "Fixed")])
+                    .changed()
+                {
+                    s.stream_budget_mb = fixed.then_some(*custom_budget);
+                }
+            },
+        );
+        look::row(
+            ui,
+            "CPU cores",
+            match s.cores {
+                Cores::Performance => {
+                    "The game's threads stay on the performance cores. Best on Intel CPUs with E-cores."
+                }
+                Cores::All => {
+                    "Windows may also use the efficiency cores: slower on Intel CPUs with E-cores."
+                }
+                Cores::Console => {
+                    "One core for each of the console's cores, as the game places them."
+                }
+            },
+            |ui| {
+                let shown = match s.cores {
+                    Cores::Performance => "Performance cores (default)",
+                    Cores::All => "All cores",
+                    Cores::Console => "Console layout",
+                };
+                egui::ComboBox::from_id_salt("cores")
+                    .selected_text(shown)
+                    .width(230.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
                             &mut s.cores,
                             Cores::Performance,
-                            "Performance cores only (default)",
+                            "Performance cores (default)",
                         );
-                        ui.radio_value(
-                            &mut s.cores,
-                            Cores::All,
-                            "All cores, efficiency cores too (slower on Intel CPUs with E-cores)",
-                        );
-                        ui.radio_value(
-                            &mut s.cores,
-                            Cores::Console,
-                            "Console layout (one core per console core)",
-                        );
+                        ui.selectable_value(&mut s.cores, Cores::All, "All cores");
+                        ui.selectable_value(&mut s.cores, Cores::Console, "Console layout");
                     });
-                    ui.end_row();
-                });
-        });
+            },
+        );
 
-        look::card(ui, |ui| {
-            look::section(ui, "World");
-            egui::Grid::new("world")
-                .num_columns(2)
-                .spacing([24.0, 10.0])
-                .min_col_width(150.0)
-                .show(ui, |ui| {
-                    for (label, id, value) in [
-                        ("Crowd density", "crowd", &mut s.crowd),
-                        ("Traffic density", "traffic", &mut s.traffic),
-                    ] {
-                        look::key(ui, label);
-                        ui.horizontal(|ui| {
-                            let shown = value.map_or_else(
-                                || "Game setting (F10)".to_owned(),
-                                |n| format!("{n}%"),
-                            );
-                            egui::ComboBox::from_id_salt(id)
-                                .selected_text(shown)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(value, None, "Game setting (F10)");
-                                    for n in DENSITIES {
-                                        ui.selectable_value(value, Some(n), format!("{n}%"));
-                                    }
-                                });
-                            ui.label(
-                                RichText::new("Lower is easier on the CPU in busy streets")
-                                    .small()
-                                    .color(WEAK),
-                            );
+        look::group(ui, "World");
+        for (label, id, value) in [
+            ("Crowd density", "crowd", &mut s.crowd),
+            ("Traffic density", "traffic", &mut s.traffic),
+        ] {
+            look::row(
+                ui,
+                label,
+                "Lower is easier on the CPU in busy streets. Game setting follows its menu (F10).",
+                |ui| {
+                    let shown =
+                        value.map_or_else(|| "Game setting".to_owned(), |n| format!("{n}%"));
+                    egui::ComboBox::from_id_salt(id)
+                        .selected_text(shown)
+                        .width(190.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(value, None, "Game setting");
+                            for n in DENSITIES {
+                                ui.selectable_value(value, Some(n), format!("{n}%"));
+                            }
                         });
-                        ui.end_row();
-                    }
-                });
-        });
+                },
+            );
+        }
 
-        look::card(ui, |ui| {
-            look::section(ui, "Extras");
-            ui.checkbox(&mut s.discord, "Show \"Playing Velox\" on my Discord profile")
-                .on_hover_text(
-                    "Discord must be open on this PC. Shows the console, the frame rate and the time played.",
-                );
-            ui.checkbox(&mut s.mods, "Load the mods in the mods folder (Mods tab)");
-        });
-
-        ui.horizontal(|ui| {
-            let changed = self.settings != self.saved;
-            if ui
-                .add_enabled(changed, look::primary("Save", 15.0))
-                .clicked()
-            {
-                self.save();
-            }
-            if ui
-                .add_enabled(changed, egui::Button::new("Undo changes"))
-                .clicked()
-            {
-                self.settings = self.saved.clone();
-            }
-            if ui.button("Reset to defaults").clicked() {
-                self.settings = Settings {
-                    console: self.settings.console,
-                    ..Settings::default()
-                };
-            }
-            if changed {
-                ui.label(RichText::new("Unsaved changes").color(WARN));
-            }
-        });
+        look::group(ui, "Extras");
+        look::row(
+            ui,
+            "Intro video",
+            "Plays the game's intro films at the start.",
+            |ui| look::switch(ui, &mut s.intro),
+        );
+        look::row(
+            ui,
+            "Discord status",
+            "Shows \"Playing Velox\" on your Discord profile, with the console, the frame rate and the time played. Discord must be open on this PC.",
+            |ui| look::switch(ui, &mut s.discord),
+        );
+        look::row(
+            ui,
+            "Mods",
+            "Loads the mods in the mods folder (Mods tab) when the game starts.",
+            |ui| look::switch(ui, &mut s.mods),
+        );
+        ui.add_space(10.0);
+        if ui.button("Reset to defaults").clicked() {
+            self.settings = Settings {
+                console: self.settings.console,
+                ..Settings::default()
+            };
+        }
     }
 
     fn mods_tab(&mut self, ui: &mut egui::Ui) {
@@ -1473,9 +1698,13 @@ impl App {
         look::card(ui, |ui| {
             look::section(ui, "Mods folder");
             let mut load = self.settings.mods;
-            if ui
-                .checkbox(&mut load, "Load these mods when the game starts")
-                .changed()
+            if look::row(
+                ui,
+                "Load mods",
+                "Loads the mods below when the game starts.",
+                |ui| look::switch(ui, &mut load),
+            )
+            .changed()
             {
                 self.settings.mods = load;
                 self.saved.mods = load;
@@ -1544,7 +1773,8 @@ impl App {
                             let mut on = m.on();
                             let toggle = ui
                                 .push_id(i, |ui| {
-                                    ui.add_enabled(!running, egui::Checkbox::new(&mut on, ""))
+                                    ui.add_enabled_ui(!running, |ui| look::switch(ui, &mut on))
+                                        .inner
                                 })
                                 .inner
                                 .on_hover_text("On or off at the next start");
@@ -1944,6 +2174,15 @@ impl App {
 }
 
 /// This PC in one line: card and memory, processor, system memory.
+fn level_word(level: console::Level) -> &'static str {
+    match level {
+        console::Level::Plain => "",
+        console::Level::Info => "INFO",
+        console::Level::Warn => "WARN",
+        console::Level::Error => "ERROR",
+    }
+}
+
 fn pc_line(pc: &pc::Pc) -> String {
     let mut parts = Vec::new();
     if !pc.gpu.is_empty() {
@@ -2032,58 +2271,49 @@ impl eframe::App for App {
             self.add_mods(&dropped);
         }
 
-        egui::Panel::left("nav")
-            .exact_size(200.0)
+        egui::Panel::top("tabs")
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(look::SIDE))
-            .show(root_ui, |ui| self.side_bar(ui));
+            .show(root_ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
-                    .fill(look::CARD)
-                    .inner_margin(egui::Margin::symmetric(16, 7)),
+                    .fill(look::SIDE)
+                    .inner_margin(egui::Margin::symmetric(16, 6)),
             )
             .show_separator_line(false)
-            .show(root_ui, |ui| {
-                let job = self
-                    .job
-                    .lock()
-                    .map(|j| (j.running, j.status.clone()))
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    if job.0 {
-                        ui.spinner();
-                        ui.label(job.1);
-                    } else if !self.note.is_empty() {
-                        ui.label(&self.note);
-                    } else if !job.1.is_empty() {
-                        ui.label(job.1);
-                    } else {
-                        ui.label(RichText::new(self.root.display().to_string()).color(WEAK));
-                    }
-                });
-            });
+            .show(root_ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(look::BG)
-                    .inner_margin(egui::Margin::symmetric(26, 18)),
+                    .inner_margin(egui::Margin::symmetric(28, 16)),
             )
             .show(root_ui, |ui| {
+                if self.tab == Tab::Console {
+                    self.console_tab(ui);
+                    return;
+                }
+                // Each page keeps its own place; the margin keeps the rows'
+                // controls clear of the scroll bar.
                 egui::ScrollArea::vertical()
+                    .id_salt(self.tab)
                     .auto_shrink([false, false])
-                    .show(ui, |ui| match self.tab {
-                        Tab::Play => self.play_tab(ui),
-                        Tab::PcCheck => self.pc_tab(ui, ctx),
-                        Tab::Graphics => self.graphics_tab(ui),
-                        Tab::Settings => self.settings_tab(ui),
-                        Tab::Mods => self.mods_tab(ui),
-                        Tab::Setup => self.setup_tab(ui, ctx),
-                        Tab::Builds => self.builds_tab(ui, ctx),
-                        Tab::About => self.about_tab(ui),
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin {
+                                right: 14,
+                                ..Default::default()
+                            })
+                            .show(ui, |ui| self.page(ui, ctx));
                     });
             });
+
+        // Settings are saved as they change, once a drag has ended.
+        if self.settings != self.saved && !ctx.input(|i| i.pointer.any_down()) {
+            self.save();
+        }
 
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
         if hovering {
@@ -2108,8 +2338,8 @@ fn main() -> eframe::Result {
     let root = find_root();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Velox")
-        .with_inner_size([960.0, 680.0])
-        .with_min_inner_size([780.0, 520.0])
+        .with_inner_size([1120.0, 720.0])
+        .with_min_inner_size([1000.0, 540.0])
         .with_drag_and_drop(true);
     if let Some(icon) = look::logo() {
         viewport = viewport.with_icon(icon);

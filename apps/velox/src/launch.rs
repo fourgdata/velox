@@ -70,6 +70,11 @@ impl Running {
         }
         Some(status.code().unwrap_or(-1))
     }
+
+    /// The log the run writes.
+    pub fn log(&self) -> &Path {
+        &self.log
+    }
 }
 
 fn err_path(log: &Path) -> PathBuf {

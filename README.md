@@ -93,6 +93,11 @@ against that baseline with `tools/frame-report/frame_report.py`.
   shaders, which runs LarpCity's preload run (`LARP_PRELOAD=1`) with the
   same variables as Play and shows its progress (`LARP_PRELOAD_PROGRESS`), so
   the game starts without building its shaders at the menu.
+- **The launcher's look:** pages as tabs along the top with PLAY at the top
+  right, settings as full-width rows (name, what it does, its control on the
+  right) with switches, a Console page that shows the game's log as it is
+  written (filters for warnings, shaders and frame rate), and a status bar
+  with what Velox is doing and the versions.
 - Everything a player sees says Velox: the launcher, the engine
   (`bin\velox-engine.exe`), the window title, the F10 menu's words and the
   package files. The code

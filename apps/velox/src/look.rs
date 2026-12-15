@@ -206,6 +206,7 @@ pub fn primary(text: &str, size: f32) -> egui::Button<'static> {
             .color(Color32::WHITE),
     )
     .fill(RED)
+    .stroke(Stroke::new(1.0, RED))
     .corner_radius(CornerRadius::same(3))
 }
 
@@ -222,6 +223,179 @@ pub fn chip(ui: &mut egui::Ui, color: Color32, text: &str) {
         ui.painter().circle_filled(rect.center(), 4.5, color);
         ui.label(RichText::new(text).color(color));
     });
+}
+
+/// An on/off switch, red when on. Clicking it flips `on`.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let size = Vec2::new(40.0, 22.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), *on, ""));
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_responsive(response.id, *on);
+        let enabled = ui.is_enabled();
+        let fill = match (*on, enabled) {
+            (true, true) => RED,
+            (true, false) => RED_DEEP,
+            (false, _) => RAISED,
+        };
+        let stroke = if response.hovered() && enabled {
+            RED_LIGHT
+        } else {
+            Color32::from_rgb(0x36, 0x38, 0x40)
+        };
+        let radius = CornerRadius::same(11);
+        let painter = ui.painter();
+        painter.rect_filled(rect, radius, fill);
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, stroke),
+            egui::StrokeKind::Inside,
+        );
+        let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
+        let knob = if enabled { Color32::WHITE } else { WEAK };
+        painter.circle_filled(egui::pos2(x, rect.center().y), 7.5, knob);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The width of a row's control column.
+const CONTROL: f32 = 360.0;
+
+/// A heading over a group of rows: red capitals with room above.
+pub fn group(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(14.0);
+    section(ui, text);
+    ui.add_space(4.0);
+}
+
+/// A setting's row: its name, what it does in a grey line under it, and
+/// its control on the right; a thin line under the row. The control
+/// column lays out from the right edge, so `control` adds its widgets
+/// right to left.
+pub fn row<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    about: &str,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let width = ui.available_width();
+    let control_w = CONTROL.min(width * 0.45);
+    let text_w = (width - control_w - 16.0).max(160.0);
+    let left = ui.cursor().left();
+    let inner = ui
+        .horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(text_w);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(title)
+                        .font(FontId::new(14.5, bold()))
+                        .color(TEXT),
+                );
+                if !about.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(about).small().color(WEAK)).wrap());
+                }
+                ui.add_space(4.0);
+            });
+            ui.add_space(16.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 30.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                control,
+            )
+            .inner
+        })
+        .inner;
+    ui.add_space(4.0);
+    let y = ui.cursor().top();
+    ui.painter()
+        .hline(left..=left + width, y, Stroke::new(1.0, LINE));
+    ui.add_space(5.0);
+    inner
+}
+
+/// A tab of the top bar: filled red when it is the page shown.
+pub fn tab(ui: &mut egui::Ui, text: &str, selected: bool) -> egui::Response {
+    let font = if selected {
+        FontId::new(14.5, bold())
+    } else {
+        FontId::proportional(14.5)
+    };
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), TEXT)
+        .size()
+        .x;
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width + 26.0, 32.0), egui::Sense::click());
+    let painter = ui.painter();
+    let radius = CornerRadius::same(4);
+    if selected {
+        painter.rect_filled(rect, radius, RED);
+    } else if response.hovered() {
+        painter.rect_filled(rect, radius, RAISED);
+    }
+    let color = if selected {
+        Color32::WHITE
+    } else if response.hovered() {
+        TEXT
+    } else {
+        WEAK
+    };
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        font,
+        color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A button outlined in red on the page's colour, for stopping things.
+pub fn outlined(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text).color(RED_LIGHT))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::new(1.0, RED))
+        .corner_radius(CornerRadius::same(4))
+}
+
+/// A row of buttons of which one is picked, for a few values.
+pub fn segmented<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    choices: &[(T, &str)],
+) -> egui::Response {
+    let before = value.clone();
+    let mut response = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = Vec2::new(10.0, 4.0);
+            // Added right to left in a row's control column: the last
+            // choice first, so they read left to right.
+            for (choice, label) in choices.iter().rev() {
+                let picked = *value == *choice;
+                let text = RichText::new(*label).color(if picked { Color32::WHITE } else { WEAK });
+                let button = egui::Button::new(text)
+                    .fill(if picked { RED_DEEP } else { RAISED })
+                    .stroke(Stroke::new(1.0, if picked { RED } else { LINE }))
+                    .corner_radius(CornerRadius::same(3));
+                if ui.add(button).clicked() {
+                    *value = choice.clone();
+                }
+            }
+        })
+        .response;
+    if *value != before {
+        response.mark_changed();
+    }
+    response
 }
 
 #[cfg(test)]
