@@ -718,10 +718,16 @@ fn live_names() -> &'static [Box<[u8]>] {
 /// The class to look up in place of `name`: an icon class of the title's
 /// becomes that icon's live class, which shows every look, when every icon
 /// movie served exports it; the live icons' probe becomes the marker of the
-/// look picked now.
+/// look picked now, and a shown stick icon's probe is noted
+/// ([`super::note_stick_probe`]).
 fn redirected(name: &[u8]) -> Option<&'static [u8]> {
     if name == LOOK_PROBE {
         return Some(LOOK_MARKERS[look_index(pick())]);
+    }
+    // A shown stick icon's probe: noted, and answered with a class that is
+    // there, which the icon drops.
+    if super::note_stick_probe(name).is_some() {
+        return Some(LOOK_MARKERS[0]);
     }
     name.strip_prefix(ICON_CLASS)?;
     let number = icon_number(name).filter(|&number| number < u64::BITS)?;
@@ -1079,6 +1085,11 @@ mod tests {
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[3]));
         want(None);
         assert_eq!(redirected(LOOK_PROBE), Some(LOOK_MARKERS[0]));
+        // A shown stick icon's probe is noted and answered with a class.
+        for probe in super::super::STICK_PROBES {
+            assert_eq!(redirected(probe), Some(LOOK_MARKERS[0]));
+        }
+        assert_eq!(super::super::stick_icons_shown(), [true, true]);
         // Other classes, and icons no copy exports, are looked up as asked.
         assert_eq!(redirected(b"platform_xbsx.input_icons.Main"), None);
         assert_eq!(redirected(b"rockstar.input_icons.InputIconV2"), None);

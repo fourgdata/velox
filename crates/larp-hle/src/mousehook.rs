@@ -423,11 +423,12 @@ pub fn is_radial_wheel_active() -> bool {
     query_hud_state().0
 }
 
-/// HUD components of the stick puzzles (the car door's lock, ...): while one is
-/// shown the mouse places the right stick, as a held `right_stick_drag` key does,
-/// instead of turning the camera. `LARP_PUZZLE_HUD` names more (comma-separated
-/// hashes such as `0x1234abcd`, or names); `LARP_HUD_LOG=1` logs the components
-/// the title shows and hides, to find a puzzle's.
+/// HUD components of the stick puzzles: while one is shown the mouse places the
+/// right stick, as a held `right_stick_drag` key does, instead of turning the
+/// camera. `LARP_PUZZLE_HUD` names more (comma-separated hashes such as
+/// `0x1234abcd`, or names); `LARP_HUD_LOG=1` logs the components the title
+/// shows and hides, to find a puzzle's. The car door's lock is no HUD component:
+/// it is found by its icons ([`STICK_PUZZLE`]).
 const PUZZLE_HUDS: &[u32] = &[];
 static PUZZLE_HUD_EXTRA: LazyLock<Vec<u32>> =
     LazyLock::new(|| parse_hud_list(std::env::var("LARP_PUZZLE_HUD").ok().as_deref().unwrap_or("")));
@@ -435,6 +436,17 @@ static HUD_LOG: LazyLock<bool> = LazyLock::new(|| {
     std::env::var("LARP_HUD_LOG")
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 });
+/// A puzzle played with both sticks (the car door's lock shows a dial for each,
+/// with the left stick's and the right stick's icons) counts as a stick puzzle
+/// while icons of both sticks' moves are on screen
+/// ([`larp_game::prompts::stick_icons_shown`]). `LARP_STICK_PUZZLE=0` turns that off.
+static STICK_PUZZLE: LazyLock<bool> = LazyLock::new(|| {
+    !std::env::var("LARP_STICK_PUZZLE")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+});
+/// The stick icons on screen at the last check, for the HUD log: bit 0 the
+/// left stick's, bit 1 the right stick's.
+static STICKS_LOGGED: AtomicU8 = AtomicU8::new(0);
 /// A puzzle's HUD component was shown at the last check.
 static PUZZLE_SHOWN: AtomicBool = AtomicBool::new(false);
 /// When the HUD was last checked (µs since [`START`]).
@@ -475,17 +487,19 @@ fn parse_hud_list(text: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Whether a stick puzzle's HUD component is on screen (checked by
-/// [`refresh_hud_watch`] on the input poll).
+/// Whether a stick puzzle is on screen, by its HUD component or by both
+/// sticks' icons (checked by [`refresh_hud_watch`] on the input poll).
 pub fn puzzle_on_screen() -> bool {
     PUZZLE_SHOWN.load(Ordering::Relaxed)
 }
 
-/// Checks the HUD for a puzzle and, with `LARP_HUD_LOG=1`, logs what changed
-/// (at most every [`HUD_CHECK_US`]). Called from the 8 ms input poll.
+/// Checks the HUD and the stick icons for a puzzle and, with `LARP_HUD_LOG=1`,
+/// logs what changed (at most every [`HUD_CHECK_US`]). Called from the 8 ms
+/// input poll.
 pub fn refresh_hud_watch() {
     let log = *HUD_LOG;
-    if PUZZLE_HUDS.is_empty() && PUZZLE_HUD_EXTRA.is_empty() && !log {
+    let by_icons = *STICK_PUZZLE;
+    if PUZZLE_HUDS.is_empty() && PUZZLE_HUD_EXTRA.is_empty() && !by_icons && !log {
         return;
     }
     let now = now_us();
@@ -498,21 +512,31 @@ pub fn refresh_hud_watch() {
         PUZZLE_SHOWN.store(false, Ordering::Relaxed);
         return;
     }
+    let sticks = larp_game::prompts::stick_icons_shown();
     // SAFETY: `IMAGE_BASE` is set only for the known build; `hud_table` checks the
     // manager and the table before anything is read through them.
     let shown = unsafe {
-        match hud_table(base) {
-            Some((entries, count)) if !hud_paused(base) => PUZZLE_HUDS
-                .iter()
-                .chain(PUZZLE_HUD_EXTRA.iter())
-                .any(|&hash| hud_comp_visible(base, entries, count, hash)),
-            _ => false,
-        }
+        !hud_paused(base)
+            && ((by_icons && sticks == [true, true])
+                || hud_table(base).is_some_and(|(entries, count)| {
+                    PUZZLE_HUDS
+                        .iter()
+                        .chain(PUZZLE_HUD_EXTRA.iter())
+                        .any(|&hash| hud_comp_visible(base, entries, count, hash))
+                }))
     };
     if PUZZLE_SHOWN.swap(shown, Ordering::Relaxed) != shown {
-        tracing::info!(shown, "mouse: a stick puzzle's HUD is {}", if shown { "shown: the mouse places the right stick" } else { "gone" });
+        tracing::info!(
+            shown,
+            "mouse: a stick puzzle is {}",
+            if shown { "on screen: the mouse places the right stick, the camera stays" } else { "gone" }
+        );
     }
     if log {
+        let bits = u8::from(sticks[0]) | u8::from(sticks[1]) << 1;
+        if STICKS_LOGGED.swap(bits, Ordering::Relaxed) != bits {
+            tracing::info!(left = sticks[0], right = sticks[1], "hud log: stick icons on screen");
+        }
         // SAFETY: as above.
         unsafe { log_hud_changes(base, now) };
     }

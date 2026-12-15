@@ -267,6 +267,38 @@ impl Code {
     pub fn strictequals(self) -> Self {
         self.op(0xAC)
     }
+    /// `==`: `undefined == null` is true, unlike [`Code::strictequals`].
+    #[must_use]
+    pub fn equals(self) -> Self {
+        self.op(0xAB)
+    }
+    #[must_use]
+    pub fn greaterthan(self) -> Self {
+        self.op(0xAF)
+    }
+    #[must_use]
+    pub fn pop(self) -> Self {
+        self.op(0x29)
+    }
+    /// Branches `offset` bytes past the end of this instruction when the
+    /// value popped is true. Every branch is [`Code::BRANCH_LEN`] bytes.
+    #[must_use]
+    pub fn iftrue(self, offset: i32) -> Self {
+        self.branch(0x11, offset)
+    }
+    /// As [`Code::iftrue`], when the value popped is false.
+    #[must_use]
+    pub fn iffalse(self, offset: i32) -> Self {
+        self.branch(0x12, offset)
+    }
+    /// The length of a branch instruction: its opcode and an s24 offset.
+    pub const BRANCH_LEN: usize = 4;
+
+    fn branch(mut self, opcode: u8, offset: i32) -> Self {
+        self.0.push(opcode);
+        self.0.extend(&offset.to_le_bytes()[..3]);
+        self
+    }
     #[must_use]
     pub fn returnvoid(self) -> Self {
         self.op(0x47)
@@ -610,7 +642,7 @@ impl Abc {
 
 #[cfg(test)]
 mod tests {
-    use super::{Abc, put_u30, read_u30, read_u32, rename_asset_classes};
+    use super::{Abc, Code, put_u30, read_u30, read_u32, rename_asset_classes};
 
     // Decode the constant pools produced by this writer independently of
     // the rewriter; the remaining ABC must stay byte-for-byte identical.
@@ -764,6 +796,16 @@ mod tests {
 
         let mut at = 0;
         assert_eq!(read_u32(&[0x80, 0x80, 0x80, 0x80, 0x80], &mut at), None);
+    }
+
+    #[test]
+    fn branches_carry_a_signed_24_bit_offset_from_their_end() {
+        let code = Code::new().iftrue(5).iffalse(-2).equals().greaterthan().pop();
+        assert_eq!(
+            code.0,
+            [0x11, 5, 0, 0, 0x12, 0xFE, 0xFF, 0xFF, 0xAB, 0xAF, 0x29]
+        );
+        assert_eq!(Code::new().iftrue(0).0.len(), Code::BRANCH_LEN);
     }
 
     #[test]

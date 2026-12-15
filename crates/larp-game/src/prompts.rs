@@ -12,6 +12,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use larp_core::pad::{
     PadControl, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
@@ -1085,6 +1087,140 @@ pub(crate) const LOOK_MARKERS: [&[u8]; LOOKS.len()] = [
 /// The base of the live icon classes.
 const LIVE_BASE: &[u8] = b"larp_live.LiveIcon";
 
+/// What a live icon of a stick's moves also looks up each frame while it is
+/// shown (on the stage, every display ancestor visible and not see-through):
+/// the left stick's, then the right stick's. The lookup hook notes when
+/// ([`note_stick_probe`]) and answers with a look's marker.
+pub(crate) const STICK_PROBES: [&[u8]; 2] = [b"larp_look.StickL", b"larp_look.StickR"];
+
+/// The bases of the live icon classes of a stick's moves, in the order of
+/// [`STICK_PROBES`]: a live icon that also runs its side's probe each frame.
+const STICK_BASES: [&[u8]; 2] = [b"larp_live.StickIconL", b"larp_live.StickIconR"];
+
+/// How many display ancestors the stick probe checks; an icon placed deeper
+/// counts as shown.
+const STICK_PROBE_DEPTH: usize = 32;
+
+/// How long a stick's icon counts as on screen after its last probe: a few
+/// frames at the lowest frame rates the title plays at.
+const STICK_SHOWN_FOR_US: u64 = 250_000;
+
+/// When a live icon of each stick's moves last ran its probe while shown, in
+/// µs of [`stick_clock_us`] (0: never). The UI thread writes, the input poll
+/// reads; a time and nothing published with it, so `Relaxed`.
+static STICK_SEEN_US: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+fn stick_clock_us() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(Instant::now).elapsed().as_micros();
+    u64::try_from(elapsed).unwrap_or(u64::MAX).saturating_add(1)
+}
+
+/// Which stick an icon number pictures moving (an index of [`STICK_PROBES`]):
+/// one or more directions of one stick, not its click.
+fn stick_side(number: u32) -> Option<usize> {
+    use PadControl as C;
+    const MOVES: [[PadControl; 4]; 2] = [
+        [C::LeftStickUp, C::LeftStickDown, C::LeftStickLeft, C::LeftStickRight],
+        [C::RightStickUp, C::RightStickDown, C::RightStickLeft, C::RightStickRight],
+    ];
+    let pictured = controls(number).filter(|pictured| !pictured.is_empty())?;
+    MOVES.iter().position(|moves| pictured.iter().all(|control| moves.contains(control)))
+}
+
+/// Notes the stick probe `name` ran now; which stick's it is, or `None` when
+/// `name` is no stick probe.
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows hook answers the probe")
+)]
+pub(crate) fn note_stick_probe(name: &[u8]) -> Option<usize> {
+    let side = STICK_PROBES.iter().position(|&probe| probe == name)?;
+    STICK_SEEN_US[side].store(stick_clock_us(), Ordering::Relaxed);
+    Some(side)
+}
+
+/// Whether an icon of the left stick's moves, and of the right stick's, is on
+/// screen now: both are while the title shows a puzzle played with the two
+/// sticks (the car door's lock).
+pub fn stick_icons_shown() -> [bool; 2] {
+    let now = stick_clock_us();
+    STICK_SEEN_US
+        .each_ref()
+        .map(|seen| seen_lately(seen.load(Ordering::Relaxed), now))
+}
+
+fn seen_lately(seen_us: u64, now_us: u64) -> bool {
+    seen_us != 0 && now_us.saturating_sub(seen_us) < STICK_SHOWN_FOR_US
+}
+
+/// The multinames and the probe string the stick icons' frame handler uses.
+struct StickFrameNames {
+    stage: u32,
+    parent: u32,
+    visible: u32,
+    alpha: u32,
+    domain: u32,
+    current_domain: u32,
+    get_definition: u32,
+    probe: u32,
+}
+
+/// `larpStickFrame(event)`: when this icon is on the stage and it and each
+/// display ancestor (up to [`STICK_PROBE_DEPTH`]) is visible with an alpha
+/// above 0, looks up `names.probe`, and drops the answer.
+fn stick_frame_code(names: &StickFrameNames) -> Option<Code> {
+    const WALKER: u8 = 2;
+    let start = Code::new().getlocal(0).setlocal(WALKER).0;
+    let at_root = Code::new().getlocal(WALKER).pushnull().equals().0;
+    let visible = Code::new().getlocal(WALKER).getproperty(names.visible).0;
+    let opaque = Code::new()
+        .getlocal(WALKER)
+        .getproperty(names.alpha)
+        .pushbyte(0)
+        .greaterthan()
+        .0;
+    let up = Code::new()
+        .getlocal(WALKER)
+        .getproperty(names.parent)
+        .setlocal(WALKER)
+        .0;
+    let probe = Code::new()
+        .getlex(names.domain)
+        .getproperty(names.current_domain)
+        .pushstring(names.probe)
+        .callproperty(names.get_definition, 1)
+        .pop()
+        .0;
+    let branch = Code::BRANCH_LEN;
+    let level = at_root.len() + branch + visible.len() + branch + opaque.len() + branch + up.len();
+    let offset = |bytes: usize| i32::try_from(bytes).ok();
+
+    // Off the stage: no probe.
+    let mut code = Code::new()
+        .getlocal(0)
+        .pushscope()
+        .getlocal(0)
+        .getproperty(names.stage)
+        .pushnull()
+        .equals()
+        .iftrue(offset(start.len() + STICK_PROBE_DEPTH * level + probe.len())?);
+    code.0.extend(&start);
+    for walked in 0..STICK_PROBE_DEPTH {
+        // Branches go forward only: to the probe, or past it to the end.
+        let later = (STICK_PROBE_DEPTH - 1 - walked) * level;
+        code.0.extend(&at_root);
+        code = code.iftrue(offset(visible.len() + branch + opaque.len() + branch + up.len() + later)?);
+        code.0.extend(&visible);
+        code = code.iffalse(offset(opaque.len() + branch + up.len() + later + probe.len())?);
+        code.0.extend(&opaque);
+        code = code.iffalse(offset(up.len() + later + probe.len())?);
+        code.0.extend(&up);
+    }
+    code.0.extend(&probe);
+    Some(code.returnvoid())
+}
+
 /// The class name of icon `number` under `platform`.
 pub(crate) fn icon_class(platform: &[u8], number: u32) -> Vec<u8> {
     let mut class = platform.to_vec();
@@ -1214,7 +1350,64 @@ fn live_classes(
 
     let mut live_ancestry = sprite;
     live_ancestry.push(base);
+
+    // The stick icons' bases: a live icon that, each frame it is shown, also
+    // runs its side's stick probe (a listener of its own, so the look keeps
+    // following the probe whatever this one does).
+    let stick_frame = abc.qname(b"", b"larpStickFrame");
+    let stage = abc.qname(b"", b"stage");
+    let parent = abc.qname(b"", b"parent");
+    let alpha = abc.qname(b"", b"alpha");
+    let mut stick_ancestries = Vec::with_capacity(STICK_BASES.len());
+    for (name, probe) in STICK_BASES.iter().zip(STICK_PROBES) {
+        let class = abc.class_name(name)?;
+        let names = StickFrameNames {
+            stage,
+            parent,
+            visible,
+            alpha,
+            domain,
+            current_domain,
+            get_definition,
+            probe: abc.string(probe),
+        };
+        let mut code = Code::new().getlocal(0).pushscope().getlocal(0);
+        for look in 0..LOOKS.len() {
+            code = code.getlocal(look as u8 + 1);
+        }
+        code = code
+            .constructsuper(LOOKS.len() as u32)
+            .getlocal(0)
+            .pushstring(enter_frame)
+            .getlocal(0)
+            .getproperty(stick_frame)
+            .pushfalse()
+            .pushbyte(0)
+            .pushtrue()
+            .callpropvoid(add_listener, 5)
+            .returnvoid();
+        let constructor = Body {
+            parameters: LOOKS.len() as u32,
+            max_stack: LOOKS.len() as u32 + 2,
+            locals: LOOKS.len() as u32 + 1,
+            code,
+        };
+        let on_frame = Body {
+            parameters: 1,
+            max_stack: 3,
+            locals: 3,
+            code: stick_frame_code(&names)?,
+        };
+        abc.class(class, &live_ancestry, constructor, &[], vec![(stick_frame, on_frame)])?;
+        let mut ancestry = live_ancestry.clone();
+        ancestry.push(class);
+        stick_ancestries.push(ancestry);
+    }
+
     for (number, classes) in numbers {
+        let live_ancestry = stick_side(*number)
+            .and_then(|side| stick_ancestries.get(side))
+            .unwrap_or(&live_ancestry);
         let live_name = icon_class(LIVE_PLATFORM, *number);
         for full in std::iter::once(live_name.as_slice()).chain(
             aliases
@@ -1235,7 +1428,7 @@ fn live_classes(
                 locals: 1,
                 code,
             };
-            abc.class(name, &live_ancestry, constructor, &[], Vec::new())?;
+            abc.class(name, live_ancestry, constructor, &[], Vec::new())?;
         }
     }
     Some(())
@@ -2031,6 +2224,207 @@ mod tests {
             b"enterFrame",
             b"larp_look.Current",
             b"larpLook3",
+        ] {
+            assert!(
+                body.windows(word.len()).any(|s| s == word),
+                "missing {}",
+                String::from_utf8_lossy(word)
+            );
+        }
+    }
+
+    #[test]
+    fn the_icons_of_a_sticks_moves_are_told_apart_from_its_click() {
+        use super::stick_side;
+        for number in [12, 13, 14, 15, 17, 18, 19, 20, 58] {
+            assert_eq!(stick_side(number), Some(0), "{number}");
+        }
+        for number in [21, 22, 23, 24, 26, 27, 28, 29, 59] {
+            assert_eq!(stick_side(number), Some(1), "{number}");
+        }
+        // The clicks, the D-pad and the buttons run no stick probe.
+        for number in [4, 8, 16, 25, 30, 33, 37, 39, 99] {
+            assert_eq!(stick_side(number), None, "{number}");
+        }
+    }
+
+    #[test]
+    fn a_stick_probe_counts_for_a_quarter_second() {
+        use super::{STICK_PROBES, note_stick_probe, seen_lately};
+        assert!(!seen_lately(0, 1_000_000), "never seen");
+        assert!(seen_lately(1_000_000, 1_249_999));
+        assert!(!seen_lately(1_000_000, 1_250_000));
+        assert!(seen_lately(1_000_000, 900_000), "a clock read before the note");
+        assert_eq!(note_stick_probe(STICK_PROBES[1]), Some(1));
+        assert_eq!(note_stick_probe(STICK_PROBES[0]), Some(0));
+        assert_eq!(note_stick_probe(b"larp_look.Current"), None);
+    }
+
+    /// A display object for [`run_stick_frame`]: its parent, and whether it
+    /// is visible, and its alpha.
+    #[derive(Clone, Copy)]
+    struct Shown {
+        parent: Option<usize>,
+        visible: bool,
+        alpha: f64,
+    }
+
+    const SHOWN: Shown = Shown { parent: None, visible: true, alpha: 1.0 };
+
+    /// Runs the stick icons' frame handler as the UI runtime would, for
+    /// object 0 of `tree` (on the stage when `on_stage`), with the AVM2
+    /// instructions it is made of; whether it looked the probe up.
+    fn run_stick_frame(tree: &[Shown], on_stage: bool) -> bool {
+        #[derive(Clone, Copy, PartialEq, Debug)]
+        enum Value {
+            Null,
+            Object(usize),
+            Bool(bool),
+            Number(f64),
+            Domain,
+            Lookup,
+            Probe,
+            Class,
+        }
+        let names = super::StickFrameNames {
+            stage: 1,
+            parent: 2,
+            visible: 3,
+            alpha: 4,
+            domain: 5,
+            current_domain: 6,
+            get_definition: 7,
+            probe: 8,
+        };
+        let code = super::stick_frame_code(&names).unwrap().0;
+        let u30 = |at: &mut usize| {
+            let mut value = 0u32;
+            for shift in (0..35).step_by(7) {
+                let byte = code[*at];
+                *at += 1;
+                value |= u32::from(byte & 0x7F) << shift;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+            value
+        };
+        let (mut at, mut stack, mut locals, mut probed) = (0, Vec::new(), [Value::Null; 3], false);
+        locals[0] = Value::Object(0);
+        for _ in 0..10_000 {
+            let op = code[at];
+            at += 1;
+            match op {
+                0xD0..=0xD3 => stack.push(locals[usize::from(op - 0xD0)]),
+                0xD4..=0xD7 => locals[usize::from(op - 0xD4)] = stack.pop().unwrap(),
+                0x30 => assert_eq!(stack.pop(), Some(Value::Object(0)), "pushscope this"),
+                0x20 => stack.push(Value::Null),
+                0x24 => {
+                    stack.push(Value::Number(f64::from(code[at])));
+                    at += 1;
+                }
+                0x2C => {
+                    assert_eq!(u30(&mut at), names.probe);
+                    stack.push(Value::Probe);
+                }
+                0x60 => {
+                    assert_eq!(u30(&mut at), names.domain);
+                    stack.push(Value::Domain);
+                }
+                0x66 => {
+                    let name = u30(&mut at);
+                    let value = match (stack.pop().unwrap(), name) {
+                        (Value::Domain, n) if n == names.current_domain => Value::Lookup,
+                        (Value::Object(_), n) if n == names.stage => {
+                            if on_stage { Value::Object(usize::MAX) } else { Value::Null }
+                        }
+                        (Value::Object(object), n) if n == names.parent => {
+                            tree[object].parent.map_or(Value::Null, Value::Object)
+                        }
+                        (Value::Object(object), n) if n == names.visible => Value::Bool(tree[object].visible),
+                        (Value::Object(object), n) if n == names.alpha => Value::Number(tree[object].alpha),
+                        other => panic!("property {name} of {other:?}"),
+                    };
+                    stack.push(value);
+                }
+                0xAB => {
+                    let (b, a) = (stack.pop().unwrap(), stack.pop().unwrap());
+                    stack.push(Value::Bool(a == b));
+                }
+                0xAF => match (stack.pop().unwrap(), stack.pop().unwrap()) {
+                    (Value::Number(b), Value::Number(a)) => stack.push(Value::Bool(a > b)),
+                    other => panic!("greaterthan {other:?}"),
+                },
+                0x46 => {
+                    assert_eq!((u30(&mut at), u30(&mut at)), (names.get_definition, 1));
+                    assert_eq!(stack.pop(), Some(Value::Probe));
+                    assert_eq!(stack.pop(), Some(Value::Lookup));
+                    probed = true;
+                    stack.push(Value::Class);
+                }
+                0x29 => {
+                    stack.pop().unwrap();
+                }
+                0x11 | 0x12 => {
+                    let offset = i32::from_le_bytes([code[at], code[at + 1], code[at + 2], 0]) << 8 >> 8;
+                    at += 3;
+                    let taken = stack.pop() == Some(Value::Bool(op == 0x11));
+                    assert!(stack.is_empty(), "a branch with values left on the stack");
+                    if taken {
+                        at = usize::try_from(i64::try_from(at).unwrap() + i64::from(offset)).unwrap();
+                    }
+                }
+                0x47 => {
+                    assert!(stack.is_empty() && at == code.len(), "returnvoid ends the handler");
+                    return probed;
+                }
+                other => panic!("opcode {other:#x} at {}", at - 1),
+            }
+        }
+        panic!("the handler did not return");
+    }
+
+    #[test]
+    fn a_stick_icon_probes_only_while_it_and_its_ancestors_are_shown() {
+        // The icon (0) in its dial (1) in the HUD (2), under the stage.
+        let tree = |dial: Shown, hud: Shown| {
+            [
+                Shown { parent: Some(1), ..SHOWN },
+                Shown { parent: Some(2), ..dial },
+                hud,
+            ]
+        };
+        assert!(run_stick_frame(&tree(SHOWN, SHOWN), true));
+        assert!(!run_stick_frame(&tree(SHOWN, SHOWN), false), "off the stage");
+        let hidden = Shown { visible: false, ..SHOWN };
+        let clear = Shown { alpha: 0.0, ..SHOWN };
+        assert!(!run_stick_frame(&tree(hidden, SHOWN), true), "a hidden dial");
+        assert!(!run_stick_frame(&tree(SHOWN, clear), true), "a see-through HUD");
+        assert!(!run_stick_frame(&[hidden], true), "the icon itself hidden");
+        assert!(run_stick_frame(&tree(Shown { alpha: 0.3, ..SHOWN }, SHOWN), true), "fading in");
+        // Deeper than the walk: counted as shown.
+        let deep: Vec<Shown> = (0..super::STICK_PROBE_DEPTH + 8)
+            .map(|at| Shown { parent: Some(at + 1), ..SHOWN })
+            .chain([SHOWN])
+            .collect();
+        assert!(run_stick_frame(&deep, true));
+    }
+
+    #[test]
+    fn stick_icons_derive_from_a_base_that_runs_their_probe() {
+        use super::{Abc, icon_class, live_classes};
+        let mut abc = Abc::new();
+        let looks = |number| super::LOOKS.map(|style| icon_class(super::alternate_platform(style), number));
+        live_classes(&mut abc, &[(30, looks(30)), (17, looks(17)), (26, looks(26))], &[]).unwrap();
+        let body = abc.do_abc().unwrap();
+        for word in [
+            b"StickIconL".as_slice(),
+            b"StickIconR",
+            b"larp_look.StickL",
+            b"larp_look.StickR",
+            b"larpStickFrame",
+            b"alpha",
+            b"stage",
         ] {
             assert!(
                 body.windows(word.len()).any(|s| s == word),
