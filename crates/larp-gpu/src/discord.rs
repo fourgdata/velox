@@ -4,7 +4,9 @@
 //! the Discord app's own local pipe (`\\.\pipe\discord-ipc-N`) and nowhere
 //! else; with Discord closed nothing happens, and a Discord opened later is
 //! found within half a minute. `LARP_DISCORD=0` turns it off and
-//! `LARP_DISCORD_APP` names another Discord application.
+//! `LARP_DISCORD_APP` names another Discord application. A preload run
+//! (`LARP_PRELOAD=1`, the launcher's Prepare shaders) shows nothing: no one
+//! plays in it.
 
 use std::io::{Read, Write};
 use std::sync::Mutex;
@@ -35,9 +37,9 @@ pub(crate) fn second(fps: f64) {
     }
 }
 
-/// On unless `LARP_DISCORD` says off.
+/// On unless `LARP_DISCORD` says off, or in a preload run.
 fn on() -> bool {
-    larp_core::switch::asked("LARP_DISCORD").unwrap_or(true)
+    larp_core::switch::asked("LARP_DISCORD").unwrap_or(true) && !crate::pipeline::preload_run()
 }
 
 fn app_id() -> Option<String> {

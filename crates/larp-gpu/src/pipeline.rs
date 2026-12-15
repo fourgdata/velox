@@ -1404,7 +1404,7 @@ static FUNCTIONS: Table<24> = {
 
 mod blobs;
 pub(crate) use blobs::{WindowsIdentity, set_windows_identity};
-pub(crate) use make::{SinceReport, since_report};
+pub(crate) use make::{SinceReport, preload_run, since_report};
 #[cfg(test)]
 pub(crate) use make::testing as make_testing;
 mod catalog;

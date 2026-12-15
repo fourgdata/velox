@@ -224,6 +224,9 @@ enum Command {
         /// Write the recommended lines to `settings.ini` and the menu's file.
         #[arg(long)]
         apply: bool,
+        /// Print only this PC, as `name<TAB>value` lines, for a launcher.
+        #[arg(long, conflicts_with = "apply")]
+        tsv: bool,
     },
     /// Bundle the latest logs and settings into a ZIP. Review it for personal information before sharing.
     ZipLogs {
@@ -477,13 +480,18 @@ fn main() -> Result<()> {
             }
             result
         }
-        Command::Recommend { exe, apply } => {
+        Command::Recommend { exe, apply, tsv } => {
             #[cfg(windows)]
             // The effective profile of this larp.exe by its full path, as at start (#4313).
             let heap = nvprofile::startup_heap(nvprofile::own_path());
             #[cfg(not(windows))]
             let heap = None;
-            recommend::run(exe.as_deref(), apply, heap)
+            if tsv {
+                recommend::print_pc(exe.as_deref(), heap.as_ref());
+                Ok(())
+            } else {
+                recommend::run(exe.as_deref(), apply, heap)
+            }
         }
         Command::Config { get } => show_config(get),
         Command::ZipLogs { play_log } => ziplogs::run(play_log.as_deref()),

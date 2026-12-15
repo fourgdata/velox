@@ -39,6 +39,57 @@ fn settings_file(exe: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
+/// This PC as `name<TAB>value` lines (`larp recommend --tsv`), for a
+/// launcher to read: the card, its memory, the system's memory and logical
+/// processors, the system, the processor, the display, NVIDIA's shader heap
+/// and the title's `settings.ini`. A line that could not be read is left
+/// out.
+pub fn print_pc(exe: Option<&Path>, heap: Option<&HeapRead>) {
+    let hw = recommend::hardware();
+    for line in pc_lines(hw, crate::header::cpu_name().as_deref(), heap.map(|read| read.mb), settings_file(exe).ok().as_deref()) {
+        println!("{line}");
+    }
+}
+
+fn pc_lines(hw: &larp_gpu::hwinfo::Hardware, cpu: Option<&str>, heap: Option<Option<u32>>, settings: Option<&Path>) -> Vec<String> {
+    use larp_gpu::hwinfo::Vendor;
+    // A tab or a line end in a name would break its line.
+    let clean = |text: &str| text.replace(['\t', '\r', '\n'], " ").trim().to_owned();
+    let mut lines = Vec::new();
+    if !hw.gpu.is_empty() {
+        lines.push(format!("gpu\t{}", clean(&hw.gpu)));
+    }
+    let vendor = match hw.vendor {
+        Vendor::Nvidia => "nvidia",
+        Vendor::Amd => "amd",
+        Vendor::Intel => "intel",
+        Vendor::Other => "other",
+    };
+    lines.push(format!("vendor\t{vendor}"));
+    for (name, value) in [("vram_mb", hw.vram_mb), ("ram_gb", hw.ram_gb), ("threads", u64::from(hw.threads))] {
+        if value > 0 {
+            lines.push(format!("{name}\t{value}"));
+        }
+    }
+    lines.push(format!("os\t{}", hw.os.name()));
+    if let Some(cpu) = cpu.map(clean).filter(|c| !c.is_empty()) {
+        lines.push(format!("cpu\t{cpu}"));
+    }
+    if let Some(d) = hw.display {
+        lines.push(format!("display\t{}x{} {}", d.width, d.height, d.refresh_hz));
+        lines.push(format!("hdr\t{}", u8::from(d.hdr)));
+    }
+    match heap {
+        Some(Some(mb)) => lines.push(format!("heap\t{mb}")),
+        Some(None) => lines.push("heap\tdefault".to_owned()),
+        None => {}
+    }
+    if let Some(path) = settings {
+        lines.push(format!("settings\t{}", clean(&path.display().to_string())));
+    }
+    lines
+}
+
 fn cpu_line(name: Option<&str>) -> Option<String> {
     let name = name?.trim();
     (!name.is_empty()).then(|| format!("cpu            {name}"))
@@ -103,7 +154,41 @@ pub fn run(exe: Option<&Path>, apply: bool, heap: Option<HeapRead>) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::cpu_line;
+    use super::{cpu_line, pc_lines};
+    use larp_gpu::hwinfo::{Display, Hardware, Os, Vendor};
+    use std::path::Path;
+
+    #[test]
+    fn the_pc_lines_name_each_part_once() {
+        let hw = Hardware {
+            gpu: "NVIDIA GeForce RTX 5070 Laptop GPU".to_owned(),
+            vendor: Vendor::Nvidia,
+            vram_mb: 8151,
+            ram_gb: 32,
+            threads: 28,
+            os: Os::Windows11,
+            display: Some(Display { width: 1920, height: 1080, refresh_hz: 165, hdr: false }),
+        };
+        let lines = pc_lines(&hw, Some("Intel(R) Core(TM) i7-14700HX\t"), Some(None), Some(Path::new("C:\\Velox\\data\\7952987A\\settings.ini")));
+        assert_eq!(
+            lines,
+            [
+                "gpu\tNVIDIA GeForce RTX 5070 Laptop GPU",
+                "vendor\tnvidia",
+                "vram_mb\t8151",
+                "ram_gb\t32",
+                "threads\t28",
+                "os\tWindows 11",
+                "cpu\tIntel(R) Core(TM) i7-14700HX",
+                "display\t1920x1080 165",
+                "hdr\t0",
+                "heap\tdefault",
+                "settings\tC:\\Velox\\data\\7952987A\\settings.ini",
+            ]
+        );
+        let unknown = Hardware { gpu: String::new(), vendor: Vendor::Other, vram_mb: 0, ram_gb: 0, threads: 4, os: Os::Proton, display: None };
+        assert_eq!(pc_lines(&unknown, None, None, None), ["vendor\tother", "threads\t4", "os\tLinux (Wine/Proton)"]);
+    }
 
     #[test]
     fn recommend_names_the_processor_when_available() {

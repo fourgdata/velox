@@ -2768,6 +2768,7 @@ fn progress() {
         let mut warm_at: Option<Instant> = None;
         let mut last_commit_sample = Instant::now();
         let mut commit_warning_active = false;
+        let mut preload_progress = PreloadProgress::default();
         loop {
             std::thread::sleep(if shown.is_some() { BAR_TICK } else { IDLE_TICK });
             let paused = DRAWN_COMMIT_LOW.load(Ordering::Relaxed);
@@ -2803,6 +2804,9 @@ fn progress() {
             let counts = totals.since(previous);
             let loading_cache = counts.loaded > 0 && counts.loaded >= counts.new;
             let hold = HOLD.load(Ordering::Relaxed);
+            if let Some(file) = preload_progress_file() {
+                preload_progress.note(file, made, of, shaders_made, shaders_of);
+            }
             // Say once whether this start is reusing the blobs on disk, so a
             // long queue from a one-time rebuild is not mistaken for a hang:
             // at the first drain, or every 30 s while a long rebuild runs,
@@ -4665,6 +4669,10 @@ pub fn on_preload_exit(hook: fn()) {
 /// it waits at most for the blob writer before leaving.
 pub fn preload_done(made: u64) -> ! {
     super::blobs::save_created();
+    if let Some(file) = preload_progress_file() {
+        // The launcher's word that the run is done, before the blobs' flush.
+        let _ = std::fs::write(file, format!("{made} {made} 0 0 saving\n"));
+    }
     // The blobs are written by their own thread: until it has none left.
     let limit = Duration::from_secs(flush_limit_s(std::env::var("LARP_PRELOAD_FLUSH_S").ok().as_deref()));
     let began = Instant::now();
@@ -4682,6 +4690,63 @@ pub fn preload_done(made: u64) -> ! {
 
 const PRELOAD_FLUSH_S: u64 = 120;
 
+/// `LARP_PRELOAD_PROGRESS`: in a preload run, a file that the progress
+/// thread keeps the count of the run in, for a launcher to show it (the
+/// Velox launcher's Prepare shaders): one line, `made of shaders_made
+/// shaders_of`, then `saving` once all are made. `None` outside a preload
+/// run or without the variable.
+fn preload_progress_file() -> Option<&'static std::path::Path> {
+    static FILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    FILE.get_or_init(|| {
+        preload_run()
+            .then(|| std::env::var_os("LARP_PRELOAD_PROGRESS"))
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
+    })
+    .as_deref()
+}
+
+/// What the progress thread last wrote to [`preload_progress_file`], and
+/// when: a new count is written at most twice a second.
+#[derive(Default)]
+struct PreloadProgress {
+    written: Option<([u64; 4], Instant)>,
+}
+
+impl PreloadProgress {
+    const EVERY: Duration = Duration::from_millis(500);
+
+    fn note(&mut self, file: &std::path::Path, made: u64, of: u64, shaders_made: u64, shaders_of: u64) {
+        let counts = [made, of, shaders_made, shaders_of];
+        if !preload_progress_due(self.written, counts, Instant::now()) {
+            return;
+        }
+        // A failed write is tried again at the next count: the launcher only
+        // shows it, and the run does not depend on it.
+        if std::fs::write(file, format!("{made} {of} {shaders_made} {shaders_of}\n")).is_ok() {
+            self.written = Some((counts, Instant::now()));
+        }
+    }
+}
+
+/// Whether `counts` are written now, given the last write: when they
+/// changed and half a second has passed since it, or nothing was written yet.
+fn preload_progress_due(written: Option<([u64; 4], Instant)>, counts: [u64; 4], now: Instant) -> bool {
+    written.is_none_or(|(last, at)| last != counts && now.saturating_duration_since(at) >= PreloadProgress::EVERY)
+}
+
+#[cfg(test)]
+#[test]
+fn preload_progress_is_written_when_it_changes_at_most_twice_a_second() {
+    let start = Instant::now();
+    assert!(preload_progress_due(None, [0; 4], start));
+    let written = Some(([5, 10, 1, 2], start));
+    assert!(!preload_progress_due(written, [5, 10, 1, 2], start + Duration::from_secs(5)));
+    assert!(!preload_progress_due(written, [6, 10, 1, 2], start + Duration::from_millis(200)));
+    assert!(preload_progress_due(written, [6, 10, 1, 2], start + Duration::from_millis(500)));
+}
+
 /// Whether `LARP_PRELOAD`'s value asks for a preload run, which leaves
 /// before any input: only `1` (or `on`, `true`, `yes`), case and
 /// surrounding whitespace ignored. Anything else, empty and `0 ` (cmd
@@ -4689,6 +4754,13 @@ const PRELOAD_FLUSH_S: u64 = 120;
 /// normal run.
 fn preload_asked(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// Whether this run is a preload run (`LARP_PRELOAD`, [`preload_asked`]),
+/// which leaves before the title gets any input.
+pub(crate) fn preload_run() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| preload_asked(std::env::var("LARP_PRELOAD").ok().as_deref()))
 }
 
 /// `LARP_PRELOAD_FLUSH_S`'s value in seconds, [`PRELOAD_FLUSH_S`] when unset or not a number.
