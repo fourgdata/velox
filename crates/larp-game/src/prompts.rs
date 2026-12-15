@@ -493,9 +493,11 @@ fn mouse_button_for(
     control_key(bound, control).and_then(mouse_icons::MouseButton::from_virtual_key)
 }
 
-/// When KB/M bindings explicitly leave directional Right Stick entries empty
-/// (e.g. `right_stick_up..right = none`), returns the matching directional
-/// vector mouse-movement icon so no gamepad `(R)` glyph leaks through.
+/// With mouse and keyboard bindings, the right stick's directions are the
+/// mouse (it turns the camera, and places the stick in the stick puzzles), so
+/// their icons are a vector mouse with the direction's arrows, whatever keys
+/// (`right_stick_up..right`, I / K / J / L by default) are bound beside it.
+/// A direction the bindings do not list keeps the gamepad picture.
 fn mouse_move_for(
     bound: Option<&[(PadControl, Vec<u8>)]>,
     controls: &[PadControl],
@@ -504,13 +506,7 @@ fn mouse_move_for(
     use mouse_icons::MouseMove;
 
     let bound = bound?;
-    let explicitly_unbound = controls.iter().all(|&c| {
-        bound
-            .iter()
-            .find(|(ctrl, _)| *ctrl == c)
-            .is_some_and(|(_, keys)| keys.is_empty())
-    });
-    if !explicitly_unbound {
+    if !controls.iter().all(|&c| bound.iter().any(|(ctrl, _)| *ctrl == c)) {
         return None;
     }
     Some(match controls {
@@ -968,6 +964,9 @@ fn key_caps_with_bound(
         let Some(icon_controls) = controls(number) else {
             continue;
         };
+        if mouse_move_for(bound, icon_controls).is_some() {
+            continue;
+        }
         if icon_controls.len() == 1 {
             if mouse_button_for(bound, icon_controls).is_some() {
                 continue;
@@ -997,15 +996,18 @@ fn key_caps_with_bound(
         let Some(icon_controls) = controls(*number) else {
             continue;
         };
-        if icon_controls.len() >= 2 {
-            if let Some(layout) = multi_layout_for(bound, icon_controls) {
-                if let Some(multi_bodies) = render_multi_icon(layout, shapes, &glyphs) {
-                    bodies.extend(multi_bodies);
-                }
-            } else if let Some(dir) = mouse_move_for(bound, icon_controls)
-                && let Some(move_bodies) = mouse_icons::render_mouse_move_icon(dir, shapes)
-            {
+        // The right stick is the mouse: a mouse with the direction's arrows.
+        if let Some(dir) = mouse_move_for(bound, icon_controls) {
+            if let Some(move_bodies) = mouse_icons::render_mouse_move_icon(dir, shapes) {
                 bodies.extend(move_bodies);
+            }
+            continue;
+        }
+        if icon_controls.len() >= 2 {
+            if let Some(layout) = multi_layout_for(bound, icon_controls)
+                && let Some(multi_bodies) = render_multi_icon(layout, shapes, &glyphs)
+            {
+                bodies.extend(multi_bodies);
             }
             continue;
         }
@@ -1021,11 +1023,6 @@ fn key_caps_with_bound(
             continue;
         };
         let Some(keys) = labels_for(bound, icon_controls) else {
-            if let Some(dir) = mouse_move_for(bound, icon_controls)
-                && let Some(move_bodies) = mouse_icons::render_mouse_move_icon(dir, shapes)
-            {
-                bodies.extend(move_bodies);
-            }
             continue;
         };
         let Some(label) = label(&keys, &glyphs).and_then(|label| gfx::shape(*front, BLACK, &label))
@@ -2287,11 +2284,11 @@ mod tests {
         assert_eq!(pad_p.rgba, Some(ACCENT_PINK));
         assert!(pad_p.low.x > 900 && pad_p.low.y > 680, "M4 in lower-right slot: {pad_p:?}");
 
-        // Icon 26 (4-way Stick: W / A S D): keyboard-only inverted-T (s2 empty).
-        assert_eq!(parsed.shape_look(2600).unwrap().rgba, Some(INACTIVE_WHITE));
-        assert_eq!(parsed.shape_look(2601).unwrap().rgba, Some(CASING_BLACK));
-        let stick_e = parsed.shape_look(2602).unwrap();
-        assert_eq!((stick_e.low, stick_e.high), (Point { x: 0, y: 0 }, Point { x: 0, y: 0 }));
+        // Icon 26 (the right stick, here also W / A S D): the mouse with its arrows,
+        // as the mouse is the right stick.
+        assert_eq!(parsed.shape_look(2600).unwrap().rgba, Some(CASING_BLACK));
+        assert_eq!(parsed.shape_look(2601).unwrap().rgba, Some(INACTIVE_WHITE));
+        assert_eq!(parsed.shape_look(2602).unwrap().rgba, Some(ACCENT_PINK));
 
         // Icon 19 (2-shape mixed horizontal A + LMB fallback): white cutout + pink active.
         assert_eq!(parsed.shape_look(1900).unwrap().rgba, Some(INACTIVE_WHITE));
@@ -2431,21 +2428,27 @@ mod tests {
             "icon 29 All-direction arrows surround mouse: {all:?}"
         );
 
-        // Explicit Right Stick bindings (including default I/K/J/L) keep keycaps.
+        // Right Stick keys bound beside the mouse (the default I/K/J/L): still the mouse,
+        // and the font is not asked for their letters.
         let custom = vec![
             (PadControl::RightStickUp, vec![b'I']),
             (PadControl::RightStickDown, vec![b'K']),
             (PadControl::RightStickLeft, vec![b'J']),
             (PadControl::RightStickRight, vec![b'L']),
         ];
-        let redrawn_custom = key_caps_with_bound(&original, Some(&custom), &square).unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let tracking = |ch: char| {
+            asked.borrow_mut().push(ch);
+            square(ch)
+        };
+        let redrawn_custom = key_caps_with_bound(&original, Some(&custom), &tracking).unwrap();
+        assert!(asked.borrow().is_empty(), "asked for {:?}", asked.borrow());
         let parsed_custom = Movie::parse(&redrawn_custom).unwrap();
         for icon_id in [21u16, 22, 24, 27, 28, 29, 59] {
             let base = 100 * icon_id;
-            assert_eq!(parsed_custom.shape_look(base).unwrap().rgba, Some(INACTIVE_WHITE));
-            assert_eq!(parsed_custom.shape_look(base + 1).unwrap().rgba, Some(CASING_BLACK));
-            let third = parsed_custom.shape_look(base + 2).unwrap();
-            assert_eq!((third.low, third.high), (Point { x: 0, y: 0 }, Point { x: 0, y: 0 }));
+            assert_eq!(parsed_custom.shape_look(base).unwrap().rgba, Some(CASING_BLACK));
+            assert_eq!(parsed_custom.shape_look(base + 1).unwrap().rgba, Some(INACTIVE_WHITE));
+            assert_eq!(parsed_custom.shape_look(base + 2).unwrap().rgba, Some(ACCENT_PINK));
         }
     }
 
