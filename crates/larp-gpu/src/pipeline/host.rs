@@ -437,6 +437,9 @@ pub(crate) struct Stage {
     pub(crate) user_data: Option<(u32, u32)>,
     /// Root parameters of its root views: (title root parameter, ours).
     pub(crate) root_cbvs: Vec<(u8, u32)>,
+    /// Table constant views promoted to host root CBVs (`SLOT_PROMOTED_CBV_BASE..`):
+    /// `(root_reg, table_slot, table_dword, max_bytes)`.
+    pub(crate) promoted_cbvs: Vec<(u8, u8, u32, u32)>,
     pub(crate) root_srvs: Vec<(u8, u32)>,
     /// Root UAVs: one-view tables.
     pub(crate) root_uavs: Vec<(u8, u32)>,
@@ -450,11 +453,20 @@ pub(crate) struct Stage {
     pub(crate) heap_structures: bool,
     /// The stage runs its program's quad mask variant (`Shader::quad_translated`).
     pub(crate) quad: bool,
-    /// Whether this stage uses the shader's cached unreplaced translation after
-    /// its replacement was refused by host PSO creation.
-    fallback: bool,
+    /// Which translation variant this stage uses (normal, unreplaced fallback,
+    /// or unpromoted bespoke-root fallback).
+    source: StageSource,
     /// What a bind reads of the stage's program ([`Plan`]).
     pub(crate) plan: Plan,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StageSource {
+    Normal,
+    /// The unreplaced translation, after host PSO creation refused the replacement.
+    Unreplaced,
+    /// The translation without promoted CBVs, after the root signature grew past 64 dwords.
+    Unpromoted,
 }
 
 /// What a bind of a stage reads of its program alone, laid out once when
@@ -526,7 +538,20 @@ impl Plan {
                 .find(|u| u.root == RootType::Other(sites::USER_RTAS + k as u32))
                 .map(|u| (u.slot, u.dword));
         }
-        let table_used: Vec<_> = t.used.iter().filter(|u| u.root == RootType::Table).copied().collect();
+        // A promoted table CBV is bound as a root CBV, not read from its table.
+        let table_used: Vec<_> = t
+            .used
+            .iter()
+            .filter(|u| {
+                u.root == RootType::Table
+                    && !(u.kind == larp_shader::ResourceType::Cbv
+                        && host
+                            .promoted_cbvs
+                            .iter()
+                            .any(|&(_, slot, dword, _)| slot == u.slot && dword == u.table_offset_dwords))
+            })
+            .copied()
+            .collect();
         let mut slots: Vec<u8> = host
             .user_data
             .iter()
@@ -605,11 +630,18 @@ impl Plan {
 
 impl Stage {
     pub(crate) fn translated(&self) -> &Translated {
-        if self.fallback {
-            return self.shader.translate_unreplaced(self.quad).expect("fallback translation was cached before pipeline construction");
+        match self.source {
+            StageSource::Unreplaced => self
+                .shader
+                .translate_unreplaced(self.quad)
+                .expect("fallback translation was cached before pipeline construction"),
+            StageSource::Unpromoted => self
+                .shader
+                .translate_unpromoted(self.quad)
+                .expect("unpromoted translation was cached before pipeline construction"),
+            StageSource::Normal => if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
+                .expect("host pipelines are made from translated shaders"),
         }
-        if self.quad { self.shader.quad_translated() } else { self.shader.translated() }
-            .expect("host pipelines are made from translated shaders")
     }
 
     /// Its host code, held or read back from the shader cache once let go
@@ -625,6 +657,8 @@ fn should_retry_without_replacement(device_healthy: bool, any_replaced: bool) ->
 
 enum BuildOutcome {
     PassedOver,
+    /// The root signature, with promoted CBVs, is over 64 dwords: retried without them.
+    RootTooLarge,
     Refused,
 }
 
@@ -804,7 +838,8 @@ impl HostPipeline {
         }
         // The synthetic pixel stage is last, after the first stage it matches.
         let quad_stage_index = quad_stage.as_ref().map(|_| stages.len() - 1);
-        let try_build = |build_stages, fallbacks| {
+        let try_build = |build_stages: &[(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)],
+                         sources: Option<Vec<StageSource>>| {
             Self::build_once(
                 device,
                 is_amd,
@@ -817,12 +852,48 @@ impl HostPipeline {
                 quad_stage.is_some(),
                 g,
                 quad,
-                fallbacks,
+                sources,
             )
         };
-        match try_build(&stages, None) {
+        let try_with_unpromoted = |build_stages: &[(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)],
+                                   sources: Option<Vec<StageSource>>|
+         -> Result<HostPipeline, BuildOutcome> {
+            match try_build(build_stages, sources.clone()) {
+                Err(BuildOutcome::RootTooLarge) => {
+                    let unpromoted: Vec<StageSource> = build_stages
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &(s, _, q))| {
+                            let cur = sources.as_ref().map_or(StageSource::Normal, |v| v[k]);
+                            let t = match cur {
+                                StageSource::Unreplaced => s.translate_unreplaced(q),
+                                StageSource::Unpromoted => s.translate_unpromoted(q),
+                                StageSource::Normal => translation(s, q),
+                            };
+                            if t.is_some_and(|t| !t.host.promoted_cbvs.is_empty())
+                                && s.translate_unpromoted(q).is_some()
+                            {
+                                StageSource::Unpromoted
+                            } else {
+                                cur
+                            }
+                        })
+                        .collect();
+                    if !unpromoted.iter().any(|&src| src == StageSource::Unpromoted) {
+                        return Err(BuildOutcome::Refused);
+                    }
+                    tracing::debug!(
+                        ?shaders,
+                        "host root signature over 64 dwords with promoted CBVs; retrying without CBV promotion"
+                    );
+                    try_build(build_stages, Some(unpromoted))
+                }
+                other => other,
+            }
+        };
+        match try_with_unpromoted(&stages, None) {
             Ok(pso) => Some(pso),
-            Err(BuildOutcome::PassedOver) => None,
+            Err(BuildOutcome::PassedOver | BuildOutcome::RootTooLarge) => None,
             Err(BuildOutcome::Refused) => {
                 let any_replaced = stages
                     .iter()
@@ -832,18 +903,22 @@ impl HostPipeline {
                 if !should_retry_without_replacement(healthy, any_replaced) {
                     return None;
                 }
-                let fallbacks: Vec<bool> = stages
+                let fallbacks: Vec<StageSource> = stages
                     .iter()
                     .map(|&(s, _, q)| {
-                        translation(s, q).is_some_and(|t| t.replaced) && s.translate_unreplaced(q).is_some()
+                        if translation(s, q).is_some_and(|t| t.replaced) && s.translate_unreplaced(q).is_some() {
+                            StageSource::Unreplaced
+                        } else {
+                            StageSource::Normal
+                        }
                     })
                     .collect();
-                if !fallbacks.iter().any(|&fallback| fallback) {
+                if !fallbacks.iter().any(|&src| src == StageSource::Unreplaced) {
                     return None;
                 }
                 // The synthetic pixel stage's input signature came from the
                 // first stage. Rebuild it when that stage uses its fallback.
-                let fallback_quad_stage = if quad_stage_index.is_some() && fallbacks[0] {
+                let fallback_quad_stage = if quad_stage_index.is_some() && fallbacks[0] == StageSource::Unreplaced {
                     Some(super::quad_mask_stage(stages[0].0, true)?)
                 } else {
                     None
@@ -856,7 +931,7 @@ impl HostPipeline {
                     ?shaders,
                     "host pipeline: refused with shader replacement on healthy device, retrying with translated stages"
                 );
-                try_build(&fallback_stages, Some(fallbacks)).ok()
+                try_with_unpromoted(&fallback_stages, Some(fallbacks)).ok()
             }
         }
     }
@@ -874,7 +949,7 @@ impl HostPipeline {
         has_quad_stage: bool,
         g: Option<&GraphicsState>,
         quad: bool,
-        fallbacks: Option<Vec<bool>>,
+        sources: Option<Vec<StageSource>>,
     ) -> Result<HostPipeline, BuildOutcome> {
         // The root signature the translated shaders' bindings define.
         let mut params: Vec<D3D12_ROOT_PARAMETER1> = Vec::new();
@@ -887,12 +962,13 @@ impl HostPipeline {
         let mut sampled: Vec<&[larp_shader::emit::StaticSampler]> = Vec::new();
         // A replacement retry must select the same layout as building its
         // unreplaced shaders directly, including the blob name.
+        let stage_source = |k: usize| sources.as_ref().map_or(StageSource::Normal, |v| v[k]);
         let selected = |k: usize| {
             let (shader, _, quad) = stages[k];
-            if fallbacks.as_ref().is_some_and(|v| v[k]) {
-                shader.translate_unreplaced(quad)
-            } else {
-                translation(shader, quad)
+            match stage_source(k) {
+                StageSource::Unreplaced => shader.translate_unreplaced(quad),
+                StageSource::Unpromoted => shader.translate_unpromoted(quad),
+                StageSource::Normal => translation(shader, quad),
             }
         };
         let mut layouts = [None; 2];
@@ -925,21 +1001,22 @@ impl HostPipeline {
             vec![None; stages.len()]
         };
         for (k, &(shader, visibility, quad)) in stages.iter().enumerate() {
-            let fallback = fallbacks.as_ref().is_some_and(|v| v[k]);
+            let source = stage_source(k);
             let translated = selected(k).ok_or(BuildOutcome::Refused)?;
             let t = &translated.host;
             let mut stage = Stage {
                 shader: shader.clone(),
                 user_data: user_data[k],
                 root_cbvs: Vec::new(),
+                promoted_cbvs: t.promoted_cbvs.clone(),
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
                 walks_listed: !t.root_srvs.iter().any(|&s| larp_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(larp_shader::emit::sites::listed),
-                heap_structures: !fallback && crate::shader_replace::heap_structures(&shader.hash),
+                heap_structures: source == StageSource::Normal && crate::shader_replace::heap_structures(&shader.hash),
                 quad,
                 plan: Plan::of(translated),
-                fallback,
+                source,
             };
             let dwords = t.user_data_dwords();
             let layout = layouts[k];
@@ -1057,6 +1134,9 @@ impl HostPipeline {
                 });
             }
             bound.push(stage);
+        }
+        if root_cost(&params).0 > 64 && bound.iter().any(|s: &Stage| !s.promoted_cbvs.is_empty()) {
+            return Err(BuildOutcome::RootTooLarge);
         }
         if is_amd {
             note_root_cost(&params);
@@ -2142,6 +2222,7 @@ mod replacement_fallback_tests {
             samplers: Vec::new(),
             static_samplers: Vec::new(),
             root_cbvs: Vec::new(),
+            promoted_cbvs: Vec::new(),
             root_srvs: Vec::new(),
             root_uavs: Vec::new(),
             root_indexed_views: Vec::new(),

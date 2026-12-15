@@ -5446,9 +5446,9 @@ pub(crate) struct HostList {
     /// grown to the largest indirect execution recorded on the list.
     indirect_args: Mutex<Option<(ID3D12Resource, u64)>>,
     /// A device-local buffer constant buffer views of the list read, filled by copies on the card ([`HostList::card_constants`]):
-    /// the buffer, the bytes used, and whether it is in the constant buffer
+    /// the buffer, its byte capacity, the bytes used, and whether it is in the constant buffer
     /// state (it decays to the common state when a submission has run).
-    card_constants: Mutex<Option<(ID3D12Resource, u64, bool)>>,
+    card_constants: Mutex<Option<(ID3D12Resource, u64, u64, bool)>>,
     /// What those copies read: the host copy (its pointer) and the title
     /// addresses (from, to), for the order between the host queues
     /// ([`Touch`]).
@@ -5483,6 +5483,18 @@ pub(crate) struct HostList {
     /// Moved wherever `Deferred::refreshed` is emptied while the list
     /// records: with [`HostList::id`], [`HostList::refresh_key`].
     refresh_epoch: std::sync::atomic::AtomicU64,
+    /// Moved whenever a GPU write (`Shadow::gpu_writes`, including
+    /// `copy_owned` and `rt::give_sizes`, or `stores_by_address`) is recorded on this list.
+    gpu_write_epoch: std::sync::atomic::AtomicU64,
+    /// Set if a raw-address storing shader (`plan.memory && stores_by_address`)
+    /// ran on this list, meaning any fed-heap range may have been GPU-written.
+    fed_gpu_write_all: std::sync::atomic::AtomicBool,
+    /// Fast-path flag: true if `fed_gpu_writes` is non-empty (exact ranges
+    /// outside `cards_own` written on this list into the fed graphics heap).
+    fed_gpu_writes_any: std::sync::atomic::AtomicBool,
+    /// Coalesced `[from, to)` byte ranges outside `cards_own` GPU-written into
+    /// the fed graphics heap during this list (`Shadow::gpu_writes` on `self.fed`).
+    fed_gpu_writes: Mutex<Vec<(u64, u64)>>,
     /// Counts the list in [`ALIVE`] while it lives.
     _alive: Counted,
     /// The title's occlusion queries recorded into it (`crate::query`).
@@ -7171,6 +7183,11 @@ enum Step {
     /// A copy of title memory into the list's own upload memory
     /// (destination, source, bytes, what made it).
     Fill(usize, usize, usize, StepFrom),
+    /// A copy from known-committed title memory (the fed graphics heap,
+    /// `crate::heapfeed`, shown whole for the run) into the list's scratch
+    /// memory (`dst, src, len`), bypassing per-step `titleviews`/`regions`
+    /// locks and per-step clock reads.
+    FillKnown(usize, usize, usize),
     /// Brings a range (address, bytes) of a buffer's host copy up to date:
     /// once per submission, whichever lists ask, until a `Copy` or `Run`
     /// intervenes. With who asked (diagnostics, `crate::askwhy`).
@@ -7199,6 +7216,9 @@ enum Step {
 struct Deferred {
     /// Destination, source, bytes.
     copies: Vec<Step>,
+    /// Whether `copies` contains any `Step::Copy` or `Step::Run` (title-memory
+    /// writes), allowing `defer_fill_known` to check ordering in O(1).
+    has_title_write: bool,
     uploads: Vec<ID3D12Resource>,
     /// The bytes of `uploads` (counted in [`ALIVE`] while they are held).
     upload_bytes: u64,
@@ -7289,6 +7309,7 @@ impl Deferred {
     fn clear(&mut self) {
         let Deferred {
             copies,
+            has_title_write,
             uploads,
             upload_bytes,
             kept,
@@ -7317,6 +7338,7 @@ impl Deferred {
         ALIVE[6].fetch_sub(uploads.len() as u64, Ordering::Relaxed);
         ALIVE[7].fetch_sub(*upload_bytes, Ordering::Relaxed);
         copies.reuse();
+        *has_title_write = false;
         uploads.reuse();
         *upload_bytes = 0;
         kept.reuse();
@@ -8401,7 +8423,7 @@ static READ_FIRST: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomi
 #[cfg(feature = "diagnostics")]
 fn read_first(step: &Step, written: &[(usize, usize)], by_copy: &[(usize, usize, usize)]) {
     let (kind, from, len) = match step {
-        &Step::Fill(_, src, len, _) => {
+        &Step::Fill(_, src, len, _) | &Step::FillKnown(_, src, len) => {
             let only = crate::shadow::find(src as u64, len as u64).is_some_and(|c| {
                 let owner = std::sync::Arc::as_ptr(&c) as usize;
                 by_copy.iter().filter(|&&(_, a, b)| a < src + len && src < b).all(|&(o, _, _)| o == owner)
@@ -8790,7 +8812,7 @@ fn plan_card_order(runs: &[&HostList]) {
             };
             items.push(match step {
                 &Step::Copy(dst, src, len, _) => item(0, dst, len, src, 0),
-                &Step::Fill(dst, src, len, _) => item(1, src, len, dst, 0),
+                &Step::Fill(dst, src, len, _) | &Step::FillKnown(dst, src, len) => item(1, src, len, dst, 0),
                 Step::Refresh(shadow, address, len, _) => item(2, *address, *len, 0, Arc::as_ptr(shadow) as usize),
                 Step::Exact(shadow, address, len, _) => item(3, *address, *len, 0, Arc::as_ptr(shadow) as usize),
                 &Step::HostRead(src, len, _) => item(3, src, len, 0, 0),
@@ -9238,7 +9260,7 @@ fn blocked_by_steps<'a>(
                     read_stat = Some(Some(15));
                 }
             }
-            &Step::Fill(_, src, len, _) => {
+            &Step::Fill(_, src, len, _) | &Step::FillKnown(_, src, len) => {
                 // Done on the card in the list's prelude ([`fill_late`]).
                 if read_stat.is_none() && !planned(step) && any_written(src, src + len) {
                     read_stat = Some(Some(16));
@@ -10422,6 +10444,10 @@ impl Host {
                 card_closed: Mutex::default(),
                 id: std::sync::atomic::AtomicU64::new(fresh_id()),
                 refresh_epoch: std::sync::atomic::AtomicU64::new(0),
+                gpu_write_epoch: std::sync::atomic::AtomicU64::new(0),
+                fed_gpu_write_all: std::sync::atomic::AtomicBool::new(false),
+                fed_gpu_writes_any: std::sync::atomic::AtomicBool::new(false),
+                fed_gpu_writes: Mutex::default(),
                 _alive: Counted::new(),
                 queries: crate::query::OnList::default(),
                 zones: crate::cardzones::OnList::default(),
@@ -14763,6 +14789,31 @@ impl Host {
     }
 }
 
+/// Inserts half-open `[address, to)` into sorted disjoint interval vector `w`,
+/// coalescing only touching or overlapping neighbors (never bridging gaps).
+fn insert_sorted_interval(w: &mut Vec<(u64, u64)>, address: u64, to: u64) {
+    let idx = w.partition_point(|&(_, b)| b < address);
+    if idx < w.len() && w[idx].0 <= address && to <= w[idx].1 {
+        return;
+    }
+    let mut lo = address;
+    let mut hi = to;
+    let mut end = idx;
+    while end < w.len() && w[end].0 <= hi {
+        lo = lo.min(w[end].0);
+        hi = hi.max(w[end].1);
+        end += 1;
+    }
+    if end == idx {
+        w.insert(idx, (lo, hi));
+    } else {
+        w[idx] = (lo, hi);
+        if end > idx + 1 {
+            w.drain(idx + 1..end);
+        }
+    }
+}
+
 impl HostList {
     /// The timestamp heap and its read-back buffer (diagnostics, timing on).
     #[cfg(feature = "diagnostics")]
@@ -14985,7 +15036,12 @@ impl HostList {
         if let Some(c) = self.card_constants.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             // Every submission of the list has run: the buffer is free, and
             // in the common state again.
-            (c.1, c.2) = (0, false);
+            (c.2, c.3) = (0, false);
+        }
+        self.gpu_write_epoch.store(0, Ordering::Relaxed);
+        self.fed_gpu_write_all.store(false, Ordering::Relaxed);
+        if self.fed_gpu_writes_any.swap(false, Ordering::Relaxed) {
+            self.fed_gpu_writes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pix_depth.store(0, Ordering::Relaxed);
@@ -15741,6 +15797,7 @@ impl HostList {
         deferred
             .copies
             .push(Step::Copy(dst as usize, src as usize, len, from));
+        deferred.has_title_write = true;
         deferred.refreshed.clear();
         self.refresh_epoch.fetch_add(1, Ordering::Relaxed);
     }
@@ -15764,6 +15821,21 @@ impl HostList {
         Some(unsafe { buffer.GetGPUVirtualAddress() } + at)
     }
 
+    /// Like [`Self::card_constants`], ensuring at least `min_bytes` bytes (up to
+    /// 64 KiB) are accessible from the returned 256-byte-aligned root CBV
+    /// address, zero-padding any tail beyond `len` on the card.
+    pub(crate) fn card_constants_padded(
+        &self,
+        shadow: &crate::shadow::Shadow,
+        address: u64,
+        len: u64,
+        min_bytes: u64,
+    ) -> Option<u64> {
+        let (buffer, at) = self.card_constants_at_padded(shadow, address, len, min_bytes)?;
+        // SAFETY: a live buffer.
+        Some(unsafe { buffer.GetGPUVirtualAddress() } + at)
+    }
+
     /// [`Self::card_constants`], as the buffer and the byte in it (on 256
     /// bytes) the copy is at: what a raw view of the bytes is made from (a
     /// table's constants, `crate::draw`).
@@ -15773,24 +15845,40 @@ impl HostList {
         address: u64,
         len: u64,
     ) -> Option<(ID3D12Resource, u64)> {
+        self.card_constants_at_padded(shadow, address, len, 0)
+    }
+
+    fn card_constants_at_padded(
+        &self,
+        shadow: &crate::shadow::Shadow,
+        address: u64,
+        len: u64,
+        min_bytes: u64,
+    ) -> Option<(ID3D12Resource, u64)> {
         const SIZE: u64 = 1 << 20;
         let host = host()?;
         let offset = shadow.offset_in(address)?;
         if len == 0 || shadow.left(address) < len {
             return None;
         }
-        let room = len.next_multiple_of(256);
+        let copy_len = if min_bytes > 0 { len.min(65536) } else { len };
+        let room = copy_len.max(min_bytes.min(65536)).next_multiple_of(256);
+        let pad = if min_bytes > 0 && room > copy_len { room - copy_len } else { 0 };
+        let zeros = if pad > 0 { Some(crate::shadow::zeros_buffer()?) } else { None };
         let mut c = self.card_constants.lock().unwrap_or_else(|e| e.into_inner());
-        if c.is_none() {
-            let buffer = host.uav_buffer(Pool::Bind, SIZE)?;
+        let needs_new = c.as_ref().is_none_or(|(_, cap, used, _)| *used + room > *cap);
+        if needs_new {
+            let cap = SIZE.max(room);
+            let buffer = host.uav_buffer(Pool::Bind, cap)?;
             name(&buffer, || "list constants on the card".into());
-            *c = Some((buffer, 0, false));
+            if let Some((old, _, _, _)) = c.replace((buffer, cap, 0, false)) {
+                // Keep the previous buffer alive until the list resets so earlier
+                // draws/dispatches on this list keep valid CBV addresses.
+                self.keep(&old);
+            }
         }
-        let (buffer, used, readable) = c.as_mut()?;
+        let (buffer, _cap, used, readable) = c.as_mut()?;
         let buffer: &ID3D12Resource = buffer;
-        if *used + room > SIZE {
-            return None;
-        }
         let at = *used;
         *used += room;
         // Read as a constant buffer (a root view) and through a raw view (a
@@ -15809,13 +15897,16 @@ impl HostList {
                 Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
                 ..Default::default()
             }]);
-            self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, len);
+            self.list.CopyBufferRegion(buffer, at, &shadow.buffer, offset, copy_len);
+            if let Some(zeros) = zeros {
+                self.list.CopyBufferRegion(buffer, at + copy_len, zeros, 0, pad);
+            }
             self.list.ResourceBarrier(&[transition(buffer, D3D12_RESOURCE_STATE_COPY_DEST, constants)]);
             *readable = true;
             self.card_reads.lock().unwrap_or_else(|e| e.into_inner()).push((
                 std::ptr::from_ref(shadow) as usize,
                 address as usize,
-                (address + len) as usize,
+                (address + copy_len) as usize,
             ));
             Some((buffer.clone(), at))
         }
@@ -15884,6 +15975,20 @@ impl HostList {
             return;
         }
         deferred.copies.push(Step::Fill(dst as usize, src as usize, len, from));
+    }
+
+    /// Schedules a fill from known-committed fed-heap memory (`crate::heapfeed`).
+    /// When `allow_at_close` is true and no prior `Step::Copy`/`Step::Run` is
+    /// queued on this list, holds the fill for `HostList::close()` on the
+    /// recording thread (`AtClose::hold_known`); otherwise queues an ordered
+    /// `Step::FillKnown` at submission.
+    pub(crate) fn defer_fill_known(&self, dst: *mut u8, src: *const u8, len: usize, allow_at_close: bool) {
+        let mut deferred = self.deferred();
+        if allow_at_close && !deferred.has_title_write {
+            deferred.at_close.hold_known(dst as usize, src as usize, len);
+            return;
+        }
+        deferred.copies.push(Step::FillKnown(dst as usize, src as usize, len));
     }
 
     /// Diagnostics: a bind of `pipeline` names `size` bytes of constants at
@@ -16358,6 +16463,77 @@ impl HostList {
         (self.id(), self.refresh_epoch.load(Ordering::Relaxed))
     }
 
+    /// Bumps the list's GPU-write epoch whenever a GPU-side write (`Shadow::gpu_writes`,
+    /// `copy_owned`, `rt::give_sizes`) is recorded on this list.
+    pub(crate) fn bump_gpu_write_epoch(&self) {
+        self.gpu_write_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Current GPU-write epoch on this list.
+    pub(crate) fn gpu_write_epoch(&self) -> u64 {
+        self.gpu_write_epoch.load(Ordering::Relaxed)
+    }
+
+    /// Records that a GPU write on this list targeted `[address, address + len)`
+    /// inside the fed graphics heap. Ranges wholly inside `cards_own` are skipped
+    /// because `heapfeed::touches_cards_own` already covers them lock-free.
+    /// Returns `true` if a non-`cards_own` range was recorded (or already covered).
+    pub(crate) fn record_fed_gpu_write(&self, address: u64, len: u64) -> bool {
+        let to = address.saturating_add(len);
+        if address >= to || crate::heapfeed::within_cards_own(address, len) {
+            return false;
+        }
+        let mut w = self.fed_gpu_writes.lock().unwrap_or_else(|e| e.into_inner());
+        insert_sorted_interval(&mut w, address, to);
+        self.fed_gpu_writes_any.store(true, Ordering::Relaxed);
+        true
+    }
+
+    /// Batch version of [`Self::record_fed_gpu_write`]: records a slice of
+    /// `(from, to)` ranges under a single lock acquisition. Returns `true` iff
+    /// at least one range fell outside `cards_own`.
+    pub(crate) fn record_fed_gpu_writes(&self, ranges: &[(u64, u64)]) -> bool {
+        let mut w_guard: Option<std::sync::MutexGuard<'_, Vec<(u64, u64)>>> = None;
+        let mut any = false;
+        for &(from, to) in ranges {
+            if from >= to || crate::heapfeed::within_cards_own(from, to - from) {
+                continue;
+            }
+            let w = w_guard.get_or_insert_with(|| self.fed_gpu_writes.lock().unwrap_or_else(|e| e.into_inner()));
+            insert_sorted_interval(w, from, to);
+            any = true;
+        }
+        if any {
+            self.fed_gpu_writes_any.store(true, Ordering::Relaxed);
+        }
+        any
+    }
+
+    /// Marks that a raw-address storing shader (`stores_by_address`) ran on this
+    /// list, conservatively covering all fed-heap addresses.
+    pub(crate) fn mark_fed_gpu_write_all(&self) {
+        self.fed_gpu_write_all.store(true, Ordering::Relaxed);
+        self.gpu_write_epoch.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Whether `[address, address + len)` overlaps any same-list GPU write into
+    /// the fed graphics heap (outside `cards_own`) or a `stores_by_address` store.
+    pub(crate) fn fed_gpu_written(&self, address: u64, len: u64) -> bool {
+        if self.fed_gpu_write_all.load(Ordering::Relaxed) {
+            return true;
+        }
+        if !self.fed_gpu_writes_any.load(Ordering::Relaxed) {
+            return false;
+        }
+        let to = address.saturating_add(len);
+        if address >= to {
+            return false;
+        }
+        let w = self.fed_gpu_writes.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = w.partition_point(|&(_, b)| b <= address);
+        w.get(idx).is_some_and(|&(a, _)| a < to)
+    }
+
     /// Diagnostics (the repeat check): whether the list asked a refresh of
     /// `len` bytes at `address` of `shadow` since `refreshed` was last
     /// emptied.
@@ -16488,6 +16664,7 @@ impl HostList {
     pub(crate) fn defer(&self, work: impl Fn() + Send + 'static) {
         let mut deferred = self.deferred();
         deferred.copies.push(Step::Run(Box::new(work)));
+        deferred.has_title_write = true;
         deferred.refreshed.clear();
         self.refresh_epoch.fetch_add(1, Ordering::Relaxed);
     }
@@ -16554,13 +16731,18 @@ impl HostList {
         if !had_deferred {
             return false;
         }
+        let has_planned = PLANNED.with(|p| !p.borrow().is_empty());
+        let mut list_copy_ns: u64 = 0;
+        let mut list_copy_bytes: u64 = 0;
+        let mut known_fill_bytes: u64 = 0;
+        let mut known_fill_start: Option<std::time::Instant> = None;
         for step in &self.deferred().copies {
             // The profiler's zone of the step, by kind (fine zones).
             let _zone = if larp_tracy::fine() {
                 use larp_tracy::location as at;
                 larp_tracy::Zone::at(match step {
                     Step::Copy(..) => at!("step: title buffer copy"),
-                    Step::Fill(..) => at!("step: fill of upload memory"),
+                    Step::Fill(..) | Step::FillKnown(..) => at!("step: fill of upload memory"),
                     Step::Refresh(..) => at!("step: refresh"),
                     Step::Exact(..) => at!("step: exact refresh"),
                     Step::Run(_) => at!("step: work that may write title memory"),
@@ -16570,6 +16752,43 @@ impl HostList {
             } else {
                 larp_tracy::Zone::off()
             };
+            if let &Step::FillKnown(dst, src, len) = step {
+                #[cfg(feature = "diagnostics")]
+                {
+                    add(C::Copies, 1);
+                    add(C::CopyBytes, len as u64);
+                }
+                if has_planned
+                    && let Some((shadow, chunk, at, from)) = PLANNED.with(|p| match p.borrow().get(&(step as *const Step as usize)) {
+                        Some(Planned::Fill(shadow, chunk, at, from, ..)) => Some((shadow.clone(), chunk.clone(), *at, *from)),
+                        _ => None,
+                    })
+                {
+                    if let Some(t) = known_fill_start.take() {
+                        list_copy_ns += t.elapsed().as_nanos() as u64;
+                    }
+                    batch.add(&shadow, src, len, Ask::sized(Who::Fill, len as u64));
+                    self.card_fills.lock().unwrap_or_else(|e| e.into_inner()).push((chunk, at, shadow, from, len as u64));
+                    FILL_LATE[0].fetch_add(1, Ordering::Relaxed);
+                    FILL_LATE[4].fetch_add(len as u64, Ordering::Relaxed);
+                    #[cfg(feature = "diagnostics")]
+                    crate::safecopy::count_step(StepFrom::FillTable, crate::safecopy::how::CARD, len);
+                    continue;
+                }
+                if known_fill_start.is_none() {
+                    known_fill_start = Some(std::time::Instant::now());
+                }
+                if len > 0 && !crate::safecopy::copy_known(src as *const u8, dst as *mut u8, len) {
+                    copy_mapped(dst as *mut u8, src as *const u8, len, false);
+                }
+                #[cfg(feature = "diagnostics")]
+                crate::safecopy::count_step(StepFrom::FillTable, crate::safecopy::how::VIEWS, len);
+                known_fill_bytes += len as u64;
+                continue;
+            }
+            if let Some(t) = known_fill_start.take() {
+                list_copy_ns += t.elapsed().as_nanos() as u64;
+            }
             // Timed only where it is counted (the CPU's copies, fills and
             // steps of ours): most steps are refreshes and shader-write
             // declarations, 14,000 a frame, and a clock read each was part
@@ -16581,6 +16800,7 @@ impl HostList {
             // which counts its own time: left out of the step's.
             let mut flushed = 0;
             let copied = match step {
+                Step::FillKnown(..) => unreachable!(),
                 &Step::Copy(dst, src, len, made) => {
                     #[cfg(feature = "diagnostics")]
                     {
@@ -16750,8 +16970,18 @@ impl HostList {
                     continue;
                 }
             };
-            PREPARING[0].fetch_add(since().saturating_sub(flushed), Ordering::Relaxed);
-            PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
+            list_copy_ns += since().saturating_sub(flushed);
+            list_copy_bytes += copied as u64;
+        }
+        if let Some(t) = known_fill_start.take() {
+            list_copy_ns += t.elapsed().as_nanos() as u64;
+        }
+        let total_bytes = list_copy_bytes + known_fill_bytes;
+        if list_copy_ns > 0 {
+            PREPARING[0].fetch_add(list_copy_ns, Ordering::Relaxed);
+        }
+        if total_bytes > 0 {
+            PREPARING[1].fetch_add(total_bytes, Ordering::Relaxed);
         }
         had_deferred
     }
@@ -25791,6 +26021,10 @@ pub(crate) mod pix_test_support {
             card_closed: Mutex::default(),
             id: std::sync::atomic::AtomicU64::new(fresh_id()),
             refresh_epoch: std::sync::atomic::AtomicU64::new(0),
+            gpu_write_epoch: std::sync::atomic::AtomicU64::new(0),
+            fed_gpu_write_all: std::sync::atomic::AtomicBool::new(false),
+            fed_gpu_writes_any: std::sync::atomic::AtomicBool::new(false),
+            fed_gpu_writes: Mutex::default(),
             _alive: Counted::new(),
             queries: crate::query::OnList::default(),
             zones: crate::cardzones::OnList::default(),
@@ -27268,5 +27502,56 @@ fn wave_override(primary: Option<&str>, alias: Option<&str>, min: u32, max: u32)
             }
             max
         }
+    }
+}
+
+#[cfg(test)]
+mod fed_gpu_write_interval_tests {
+    use super::insert_sorted_interval;
+
+    fn overlaps(w: &[(u64, u64)], address: u64, len: u64) -> bool {
+        let to = address.saturating_add(len);
+        if address >= to {
+            return false;
+        }
+        let idx = w.partition_point(|&(_, b)| b <= address);
+        w.get(idx).is_some_and(|&(a, _)| a < to)
+    }
+
+    #[test]
+    fn sorted_intervals_merge_only_touching_or_overlapping_and_query_exact() {
+        let mut w = Vec::new();
+        insert_sorted_interval(&mut w, 300, 400);
+        insert_sorted_interval(&mut w, 100, 200);
+        insert_sorted_interval(&mut w, 500, 600);
+        assert_eq!(w, vec![(100, 200), (300, 400), (500, 600)]);
+
+        // Touching merges without bridging non-touching neighbors.
+        insert_sorted_interval(&mut w, 200, 250);
+        assert_eq!(w, vec![(100, 250), (300, 400), (500, 600)]);
+
+        // Already-covered sub-interval is a no-op.
+        insert_sorted_interval(&mut w, 120, 180);
+        assert_eq!(w, vec![(100, 250), (300, 400), (500, 600)]);
+
+        // Exact half-open boundary checks (never bridges gaps).
+        assert!(!overlaps(&w, 0, 100));
+        assert!(overlaps(&w, 99, 2));
+        assert!(overlaps(&w, 249, 1));
+        assert!(!overlaps(&w, 250, 50));
+        assert!(overlaps(&w, 250, 51));
+        assert!(!overlaps(&w, 400, 100));
+        assert!(!overlaps(&w, 600, 64));
+        assert!(!overlaps(&w, 150, 0));
+
+        // Spanning insert collapses multiple neighbors into one.
+        insert_sorted_interval(&mut w, 220, 520);
+        assert_eq!(w, vec![(100, 600)]);
+        assert!(overlaps(&w, 450, 16));
+
+        // Near u64::MAX saturation safety.
+        insert_sorted_interval(&mut w, u64::MAX - 16, u64::MAX);
+        assert!(overlaps(&w, u64::MAX - 32, 32));
+        assert!(!overlaps(&w, u64::MAX - 32, 16));
     }
 }

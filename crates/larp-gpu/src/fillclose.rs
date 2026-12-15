@@ -53,6 +53,7 @@ fn add(i: usize, n: u64) {
 #[derive(Default)]
 pub(crate) struct AtClose {
     fills: Vec<(usize, usize, usize)>,
+    known_fills: Vec<(usize, usize, usize)>,
     #[cfg(feature = "diagnostics")]
     kept: Vec<u8>,
     /// (source, bytes, offset in `kept`).
@@ -80,14 +81,73 @@ impl AtClose {
         true
     }
 
+    /// Holds a fill from known-committed fed-heap memory (`crate::heapfeed`)
+    /// to run on the recording thread at `HostList::close()` via `copy_known`.
+    pub(crate) fn hold_known(&mut self, dst: usize, src: usize, len: usize) {
+        self.known_fills.push((dst, src, len));
+    }
+
     /// The held fills, done now on this thread: at the list's close, or
     /// (`closed` false) by the submission for a list that came to it
     /// without one.
     pub(crate) fn run(&mut self, closed: bool) {
-        if self.fills.is_empty() {
+        if self.fills.is_empty() && self.known_fills.is_empty() {
             return;
         }
         let _zone = larp_tracy::zone!("list: fills of table constant views at the close");
+        if !self.known_fills.is_empty() {
+            #[cfg(feature = "diagnostics")]
+            let started = std::time::Instant::now();
+            for &(dst, src, len) in &self.known_fills {
+                #[cfg(feature = "diagnostics")]
+                {
+                    let offset = self.kept.len();
+                    self.kept.resize(offset + len, 0);
+                    let how = if crate::safecopy::copy_known(
+                        src as *const u8,
+                        self.kept[offset..].as_mut_ptr(),
+                        len,
+                    ) {
+                        crate::safecopy::how::VIEWS
+                    } else {
+                        let read = crate::safecopy::step();
+                        crate::host::copy_mapped(self.kept[offset..].as_mut_ptr(), src as *const u8, len, false);
+                        let h = read.how();
+                        drop(read);
+                        h
+                    };
+                    // SAFETY: `dst` is `len` writable bytes of the list's scratch memory.
+                    unsafe { std::ptr::copy_nonoverlapping(self.kept[offset..].as_ptr(), dst as *mut u8, len) };
+                    self.copied.push((src, len, offset));
+                    crate::safecopy::count_step(crate::host::StepFrom::FillTable, how, len);
+                    add(if closed { at::DONE_BYTES } else { at::LEFT_BYTES }, len as u64);
+                }
+                #[cfg(not(feature = "diagnostics"))]
+                if len > 0 && !crate::safecopy::copy_known(src as *const u8, dst as *mut u8, len) {
+                    crate::host::copy_mapped(dst as *mut u8, src as *const u8, len, false);
+                }
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                let n = self.known_fills.len() as u64;
+                if closed {
+                    add(at::DONE, n);
+                    if self.fills.is_empty() {
+                        add(at::CLOSES, 1);
+                    }
+                    add(at::DONE_US, started.elapsed().as_micros() as u64);
+                } else {
+                    add(at::UNCLOSED, n);
+                    add(at::LEFT, n);
+                }
+            }
+            #[cfg(not(feature = "diagnostics"))]
+            let _ = closed;
+            self.known_fills.clear();
+        }
+        if self.fills.is_empty() {
+            return;
+        }
         #[cfg(feature = "diagnostics")]
         {
             let started = std::time::Instant::now();
@@ -208,13 +268,14 @@ impl AtClose {
 
     /// Whether no fill is held.
     pub(crate) fn is_empty(&self) -> bool {
-        self.fills.is_empty()
+        self.fills.is_empty() && self.known_fills.is_empty()
     }
 
     /// At the list's reset.
     pub(crate) fn reuse(&mut self) {
         use crate::host::Reuse;
         self.fills.reuse();
+        self.known_fills.reuse();
         #[cfg(feature = "diagnostics")]
         {
             self.kept.reuse();

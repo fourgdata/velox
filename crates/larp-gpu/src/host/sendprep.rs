@@ -88,7 +88,7 @@ fn summary(
                         s.writes.push((0, da, db));
                     }
                 }
-                &Step::Fill(_, src, len, _) => {
+                &Step::Fill(_, src, len, _) | &Step::FillKnown(_, src, len) => {
                     s.weight += (len >> 16) as u64;
                     let (sa, sb) = page_align(src, src.saturating_add(len));
                     s.reads.push((0, sa, sb, K_FILL));

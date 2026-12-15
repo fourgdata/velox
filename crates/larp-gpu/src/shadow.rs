@@ -2789,10 +2789,19 @@ impl Shadow {
     #[track_caller]
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
         let _zone = larp_tracy::zone_fine!("mirror: shader writes declared");
+        list.bump_gpu_write_epoch();
         // The fed heap: what shaders write stays in its card buffer, and
         // nothing comes back (the title's CPU reads none of it). The list
         // holds it, as any copy it uses.
         if self.fed {
+            // Whole-heap base descriptors (`start..start+len`) cover the entire
+            // fed graphics heap so shaders can index into GPU-owned `cards_own`
+            // arenas (frame heaps 4/5) by offset; `heapfeed::touches_cards_own`
+            // + `stores_epoch` already track those arenas without diverting
+            // CPU-written frame heaps 0..3 into `card_constants_padded`.
+            if !(address == self.start && len >= self.len) {
+                list.record_fed_gpu_write(address, len);
+            }
             list.hold_copy(self);
             return;
         }
@@ -4907,9 +4916,9 @@ pub(crate) fn kept_once<'a, T>(
 
 /// A buffer of zeros of 64 KiB, that nothing writes: what a root view at a
 /// null address reads ([`NULL_PAGE`]), and the most a constant buffer view
-/// can reach. Made at the first ask that can ([`kept_once`]). Its GPU
-/// address, or `None` if this ask could not make it.
-pub(crate) fn zeros() -> Option<u64> {
+/// can reach. Made at the first ask that can ([`kept_once`]); the buffer
+/// and its GPU address, or `None` if this ask could not make it.
+fn zeros_entry() -> Option<&'static (ID3D12Resource, u64)> {
     static ZEROS: std::sync::OnceLock<(ID3D12Resource, u64)> = std::sync::OnceLock::new();
     static FAILED: AtomicU64 = AtomicU64::new(0);
     kept_once(&ZEROS, &FAILED, crate::frame::current(), || {
@@ -4919,7 +4928,17 @@ pub(crate) fn zeros() -> Option<u64> {
             "zeros for views at a null address",
         )
     })
-    .map(|z| z.1)
+}
+
+/// The GPU address of [`zeros_entry`]'s buffer.
+pub(crate) fn zeros() -> Option<u64> {
+    zeros_entry().map(|z| z.1)
+}
+
+/// The buffer of [`zeros`] (`NULL_PAGE` = 64 KiB of zeros), used to
+/// zero-pad undersized GPU-written constant buffers on the card.
+pub(crate) fn zeros_buffer() -> Option<&'static ID3D12Resource> {
+    zeros_entry().map(|z| &z.0)
 }
 
 /// The bytes of a table the shaders index by a view heap slot
