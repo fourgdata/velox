@@ -92,6 +92,14 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_INLINE_SMALL_COPIES",
     // Barrier scoping changes command recording, not a pipeline description.
     "LARP_SCOPED_COPY_BARRIER",
+    // The barrier merging and narrowing switches (`crate::barriers`) and the
+    // render-target rebinding check (`crate::draw`): what a list records
+    // around its draws, never a pipeline's description.
+    "LARP_BARRIER_COALESCE",
+    "LARP_DEEP_BARRIERS",
+    "LARP_SYNC_AFTER_COMPUTE",
+    "LARP_COPY_BATCH_BARRIERS",
+    "LARP_OPT_RTV_DEDUP",
     "LARP_UMA_SINGLE_COPY",
     // How many unused mip levels are kept (`mips` `kept_cap`): a residency
     // ceiling. A texture is made with the same description at any ceiling,
@@ -1233,6 +1241,11 @@ mod tests {
             ("LARP_COPY_ENHANCED_BARRIER", "1"),
             ("LARP_SCOPED_COPY_BARRIER", "0"),
             ("LARP_SCOPED_COPY_BARRIER", "1"),
+            ("LARP_BARRIER_COALESCE", "1"),
+            ("LARP_DEEP_BARRIERS", "1"),
+            ("LARP_SYNC_AFTER_COMPUTE", "1"),
+            ("LARP_COPY_BATCH_BARRIERS", "1"),
+            ("LARP_OPT_RTV_DEDUP", "1"),
             ("LARP_FG_MIDFRAME", "1"),
             ("LARP_FG_MIDFRAME", "0"),
             ("LARP_KEPT_MIPS_MB", "512"),

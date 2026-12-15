@@ -489,6 +489,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                     None => ffx::Resource::NONE,
                 };
             }
+            crate::barriers::flush(list);
             crate::cardzones::own(list, card_name(runtime.library));
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);

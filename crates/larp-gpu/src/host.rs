@@ -5511,6 +5511,11 @@ pub(crate) struct HostList {
     notes: Mutex<Vec<Note>>,
     /// Open PIX `BeginEvent` depth currently recorded into `list` (for balanced `close`).
     pix_depth: std::sync::atomic::AtomicU32,
+    /// Buffered title barriers and deferred syncs flushed before the next GPU
+    /// command or `Close()`.
+    pub(crate) pending_barriers: Mutex<crate::barriers::PendingBarriers>,
+    pub(crate) has_pending_barriers: std::sync::atomic::AtomicBool,
+    pub(crate) has_deferred_gfx: std::sync::atomic::AtomicBool,
     /// With `LARP_GPU_TIMING`: a GPU timestamp before each noted command
     /// and at the end, and where they are read back.
     #[cfg(feature = "diagnostics")]
@@ -10454,6 +10459,9 @@ impl Host {
                 draw_counts: crate::draw::ListDrawCounts::new(),
                 notes: Mutex::default(),
                 pix_depth: std::sync::atomic::AtomicU32::new(0),
+                pending_barriers: Mutex::default(),
+                has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
+                has_deferred_gfx: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(feature = "diagnostics")]
                 stamps: OnceLock::new(),
                 #[cfg(feature = "diagnostics")]
@@ -14904,6 +14912,7 @@ impl HostList {
     }
 
     pub(crate) fn close(&self) {
+        crate::barriers::flush(self);
         self.leave_mesh();
         crate::query::close(self);
         self.card_budget_out();
@@ -15023,6 +15032,9 @@ impl HostList {
         self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.has_away.store(false, Ordering::Relaxed);
         self.has_barrier.store(false, Ordering::Relaxed);
+        self.has_pending_barriers.store(false, Ordering::Relaxed);
+        self.has_deferred_gfx.store(false, Ordering::Relaxed);
+        self.pending_barriers.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.dirty.store(false, Ordering::Relaxed);
         self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.pass_state.store(false, Ordering::Relaxed);
@@ -15435,6 +15447,11 @@ impl HostList {
     /// How many times `crate::mesh_rest` replaced a mesh pipeline on this list.
     pub(crate) fn rests(&self) -> u64 {
         self.mesh_rests.load(Ordering::Relaxed)
+    }
+
+    /// Whether a foreign pass left dirty state pending on this list (without clearing it).
+    pub(crate) fn pass_state_pending(&self) -> bool {
+        self.pass_state.load(Ordering::Relaxed)
     }
 
     /// At submission: the list that runs just before this one with the
@@ -15881,6 +15898,8 @@ impl HostList {
         let buffer: &ID3D12Resource = buffer;
         let at = *used;
         *used += room;
+        // Flush any deferred enhanced barriers before reading `shadow.buffer` on the copy engine.
+        crate::barriers::flush(self);
         // Read as a constant buffer (a root view) and through a raw view (a
         // table's constants): every read state a shader's buffer takes.
         let constants = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER
@@ -26031,6 +26050,9 @@ pub(crate) mod pix_test_support {
             draw_counts: crate::draw::ListDrawCounts::new(),
             notes: Mutex::default(),
             pix_depth: AtomicU32::new(0),
+            pending_barriers: Mutex::default(),
+            has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
+            has_deferred_gfx: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "diagnostics")]
             stamps: OnceLock::new(),
             #[cfg(feature = "diagnostics")]
