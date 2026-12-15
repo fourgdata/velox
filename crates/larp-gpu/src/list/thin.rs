@@ -535,6 +535,11 @@ fn start() {
     let n = threads();
     for i in 0..n {
         let worker = move || {
+            // Velox: the translating threads are the frame's critical path
+            // now (a submission waits for them), so they run where the
+            // title's threads are bound: on a hybrid CPU, its performance
+            // cores, not wherever the scheduler first puts a new thread.
+            crate::host::frame_thread();
             TRANSLATOR.set(true);
             SHARD.set(i.min(MOST_THREADS - 1));
             loop {
