@@ -5,7 +5,8 @@ name: Velox release build
 # into an existing Larp folder.
 #   release: the `velox` profile (fat LTO, one codegen unit), to play.
 #   tracy:   the `tracy` profile with Tracy zones, to measure with
-#            tools/velox/profile.cmd. Slower; not for playing.
+#            tools/velox/profile.cmd. Slower; not for playing. Built only
+#            when the `tracy` input asks for it (never for a pushed tag).
 on:
   workflow_dispatch:
     inputs:
@@ -24,6 +25,11 @@ on:
         options: [off, train, use]
         required: false
         default: 'off'
+      tracy:
+        description: 'Also build the profiling (Tracy) build and attach it to the release; only to measure a slowdown'
+        type: boolean
+        required: false
+        default: false
   push:
     tags: ['velox-*']
 
@@ -39,14 +45,9 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # The profiling build only when asked: players need the release one.
       matrix:
-        include:
-          - variant: release
-            profile: velox
-            features: ''
-          - variant: tracy
-            profile: tracy
-            features: '--features tracy'
+        include: ${{ fromJSON(inputs.tracy && '[{"variant":"release","profile":"velox","features":""},{"variant":"tracy","profile":"tracy","features":"--features tracy"}]' || '[{"variant":"release","profile":"velox","features":""}]') }}
     env:
       CARGO_TERM_COLOR: always
       RUSTFLAGS: -C target-cpu=x86-64-v3
@@ -207,6 +208,11 @@ jobs:
           cd builds
           for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
           ls -la
+          notes="Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play."
+          if [ -f "${RELEASE_TAG/velox/velox-tracy}.zip" ]; then
+            notes="$notes ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd."
+          fi
+          notes="$notes Install steps are in the README."
           draft=""
           if [ "${{ inputs.draft }}" = "true" ]; then draft="--draft --prerelease"; fi
           # A draft of the same tag (an earlier test build) gives way to this one.
@@ -214,5 +220,5 @@ jobs:
             gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes
           fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" $draft \
-            --notes "Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play; ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd. Install steps are in the README." \
+            --notes "$notes" \
             ./*.zip
