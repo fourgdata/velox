@@ -116,6 +116,11 @@ const RUNTIME_ONLY: &[&str] = &[
     // is, so an `=ab` A/B run keeps the manifest (and its A/B segments
     // really do alternate instead of invalidating it).
     "LARP_OPT_RECORD_PRIORITY",
+    // The deferred lists' switch (`list::thin`): it decides which thread
+    // makes a title list's calls on the host list, the recording one or one
+    // of larp's, in the same order, never what a pipeline's description is,
+    // so an A/B of it (`1`, `auto`, off) keeps the manifest.
+    "LARP_DEFER_LISTS",
     // The input mapping and button prompts, and the mouse and driving knobs
     // with them: the play launchers set different values of the first four
     // (mnk/pad, keys/xbox/playstation) and of the last two between them, and
@@ -1260,6 +1265,15 @@ mod tests {
             ("LARP_SKIP_INTRO", "1"),
             ("LARP_SKIP_BINK", "0"),
             ("LARP_SKIP_BINK", "all"),
+            ("LARP_DEFER_LISTS", "1"),
+            ("LARP_DEFER_LISTS", "on"),
+            ("LARP_DEFER_LISTS", "true"),
+            ("LARP_DEFER_LISTS", "yes"),
+            ("LARP_DEFER_LISTS", "auto"),
+            ("LARP_DEFER_LISTS", "0"),
+            ("LARP_DEFER_LISTS", "off"),
+            ("LARP_DEFER_LISTS", "false"),
+            ("LARP_DEFER_LISTS", "no"),
         ] {
             let mut recording = base.clone();
             recording.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
