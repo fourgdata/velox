@@ -7,12 +7,13 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-/// The layout: the engine's Classic PC one (Shift runs, Space jumps, Ctrl
-/// crouches, F and E enter vehicles and interact), which it fills in from
-/// `profile = classic` at the next start.
+/// The layout: the engine's Classic PC one (Shift runs and is the nitro at the
+/// wheel, Space jumps, R reloads, Ctrl crouches, F and E enter vehicles and
+/// interact), which it fills in from `profile = classic` at the next start.
 pub const LAYOUT: &str = "\
 ; Velox mouse & keyboard controls (editable live in F10 -> Controls).
-; Classic PC layout: Shift runs, Space jumps, Ctrl crouches, F / E enter vehicles and interact.
+; Classic PC layout: Shift runs (nitro at the wheel), Space jumps, R reloads, Ctrl crouches,
+; F / E enter vehicles and interact.
 ; The game fills in every key of the layout on its next start.
 profile = classic
 keyboard_driving = 1

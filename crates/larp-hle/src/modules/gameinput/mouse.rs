@@ -362,15 +362,15 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "jump",
         aliases: &["x"],
-        label: "Melee (X)",
-        about: "Default game layout: melee on foot and contextual actions.",
+        label: "Melee / Reload (X)",
+        about: "Default game layout: reload, melee on foot, and contextual actions (Classic PC binds this to R).",
         default_text: "Space",
     },
     ControlMeta {
         key: "reload",
         aliases: &["b"],
-        label: "Reload / Crouch / Back (B)",
-        about: "Default game layout: reload, crouch on foot, and go back in menus (Classic PC binds this to Ctrl; R is puzzle drag).",
+        label: "Crouch / Back (B)",
+        about: "Default game layout: crouch on foot and go back in menus (Classic PC binds this to Ctrl).",
         default_text: "R",
     },
     ControlMeta {
@@ -537,8 +537,8 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta {
         key: "horn",
         aliases: &[],
-        label: "Horn (in vehicle)",
-        about: "Hold to sound the horn while driving (presses LS; needs keyboard_driving). Replaces that key's on-foot action in a vehicle. Unbound by default.",
+        label: "Horn / Boost (in vehicle)",
+        about: "At the wheel: the horn, and the boost (nitro) where the vehicle has one (presses LS; needs keyboard_driving). Replaces that key's on-foot action in a vehicle. Unbound by default (Classic PC: G, Shift).",
         default_text: "none",
     },
     ControlMeta {
@@ -566,7 +566,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
         key: "right_stick_drag",
         aliases: &[],
         label: "Puzzle drag: right stick (R icon)",
-        about: "When a puzzle shows the R stick icon, hold R or Mouse5 and move the mouse. Releasing it centers the stick. The binding can be changed here.",
+        about: "When a puzzle shows the R stick icon, hold Mouse5 and move the mouse. Known puzzles need no key: the mouse alone moves the stick. Releasing it centers the stick.",
         default_text: "none",
     },
     ControlMeta {
@@ -2017,8 +2017,9 @@ const CLASSIC_PRESET: &[(&str, &str)] = &[
     ("walk", "G"),
     // Space -> A (jump / climb; handbrake in a vehicle): the ini's `sprint`.
     ("sprint", "SPACE"),
-    // X is melee in the game's Default layout.
-    ("jump", "B"),
+    // R -> X, which reloads and is melee in the game's Default layout (one button for
+    // both, as R is on classic PC).
+    ("jump", "R"),
     // Shift -> L3 (run). Not `sprint` (that is A).
     ("crouch", "SHIFT"),
     // Ctrl -> B (crouch / rest).
@@ -2045,14 +2046,17 @@ const CLASSIC_PRESET: &[(&str, &str)] = &[
     ("shoot_key", "X"),
     ("handbrake", "SPACE"),
     ("right_stick_mouse", "ALT"),
-    ("horn", "G"),
+    // At the wheel G and Shift press L3: the horn, and the boost (nitro) where the vehicle has one.
+    ("horn", "G, SHIFT"),
     // Q in a vehicle -> D-pad Left (radio on foot; indicator / vehicle menu at the wheel).
     ("radio_wheel", "Q"),
     ("headlights", "H"),
     // Added after the profile shipped (see `PRESET_ADDITIONS`): vehicle radio/headlights, puzzle drag
     // on the mouse's side buttons, and classic PC flight keys (pilot seat only).
     ("left_stick_drag", "MOUSE4"),
-    ("right_stick_drag", "R, MOUSE5"),
+    // R reloads, so the right-stick drag is Mouse5 (and the mouse alone while a known
+    // stick puzzle is on screen: see `mousehook::puzzle_on_screen`).
+    ("right_stick_drag", "MOUSE5"),
     // W/S work the throttle, A/D the rudder. IJKL mirror the numpad pitch and roll
     // so the throttle and stick can be held together on any keyboard.
     ("flight_throttle_up", "W, NUMADD"),
@@ -2161,12 +2165,33 @@ const PREVIOUS_CLASSIC_FLIGHT: &[(&str, &str)] = &[
     ("flight_roll_right", "D, NUM6"),
 ];
 
+/// The Classic PC keys before R reloaded: melee / reload (X) was on B, R was the
+/// right-stick puzzle drag, and Shift did not press L3 (the boost) at the wheel.
+/// A `profile = classic` file with them is the stock layout and takes the new keys.
+const CLASSIC_BEFORE_RELOAD_ON_R: &[(&str, &str)] = &[
+    ("jump", "B"),
+    ("horn", "G"),
+    ("right_stick_drag", "R, MOUSE5"),
+];
+
 /// Recognize older stock layouts without treating edited layouts as presets.
 fn matches_previous_classic(entries: &HashMap<String, String>) -> bool {
-    let current = preset_entries(Profile::Classic);
+    let mut before_reload_on_r = preset_entries(Profile::Classic);
+    for &(key, value) in CLASSIC_BEFORE_RELOAD_ON_R {
+        before_reload_on_r.insert(key.into(), value.into());
+    }
+    [preset_entries(Profile::Classic), before_reload_on_r]
+        .into_iter()
+        .any(|layout| matches_previous_classic_from(entries, layout))
+}
+
+/// [`matches_previous_classic`] for one stock layout (`current`) and its older forms.
+fn matches_previous_classic_from(entries: &HashMap<String, String>, current: HashMap<String, String>) -> bool {
     let filled = with_preset_additions(entries, Profile::Classic);
     let explicit_drag = entries.contains_key("right_stick_drag");
-    if matches_classic_before_drag_update(filled.clone(), current.clone(), explicit_drag) {
+    if build_bindings(&filled) == build_bindings(&current)
+        || matches_classic_before_drag_update(filled.clone(), current.clone(), explicit_drag)
+    {
         return true;
     }
 
@@ -3583,7 +3608,11 @@ fn mouse_stick_holds(
         && bound_vk_held(keys, mb, cfg.right_stick_mouse_vk);
     let drag_ok = captured && !map_open && !alt_chord;
     let left_drag_held = drag_ok && any_bound_vk_held(keys, mb, &cfg.left_drag_vks);
-    let right_drag_held = drag_ok && any_bound_vk_held(keys, mb, &cfg.right_drag_vks);
+    // A known stick puzzle on screen (the car door's lock) needs no key: the mouse alone places the stick.
+    // A held left-stick drag keeps the mouse to itself there.
+    let right_drag_held = drag_ok
+        && (any_bound_vk_held(keys, mb, &cfg.right_drag_vks)
+            || (!left_drag_held && crate::mousehook::puzzle_on_screen()));
     (rs_mouse_held, left_drag_held, right_drag_held)
 }
 
@@ -4399,6 +4428,7 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     MAP_OPEN_HINT.store(map_open, Ordering::Relaxed);
     LAST_MAP_POLL_US.store(super::now(), Ordering::Release);
     let wheel_open = crate::mousehook::refresh_radial_wheel_cache();
+    crate::mousehook::refresh_hud_watch();
 
     let mb = polled_mouse_buttons(captured);
 
@@ -4895,6 +4925,7 @@ mod tests {
             let mut entries = preset_entries(Profile::Classic);
             entries.insert("profile".into(), name.into());
             entries.insert("jump".into(), jump.into());
+            entries.insert("horn".into(), "G".into());
             entries.insert("cover".into(), "Q".into());
             entries.insert("right_stick_drag".into(), "MOUSE5".into());
             if let Some(melee) = melee {
@@ -4906,8 +4937,9 @@ mod tests {
             entries = parse_ini_text(&text);
             assert_eq!(load_profile(&mut text, &mut entries), Profile::Classic);
             assert_eq!(entries.get("cover").map(String::as_str), Some("Q, MOUSE3"));
-            assert_eq!(entries.get("jump").map(String::as_str), Some("B"));
-            assert_eq!(entries.get("right_stick_drag").map(String::as_str), Some("R, MOUSE5"));
+            assert_eq!(entries.get("jump").map(String::as_str), Some("R"));
+            assert_eq!(entries.get("horn").map(String::as_str), Some("G, SHIFT"));
+            assert_eq!(entries.get("right_stick_drag").map(String::as_str), Some("MOUSE5"));
             assert_eq!(entries.get("sensitivity").map(String::as_str), Some("2.0"));
             assert_eq!(parse_ini_text(&text), entries);
         }
@@ -4916,6 +4948,45 @@ mod tests {
         let mut entries = parse_ini_text(&text);
         assert_eq!(load_profile(&mut text, &mut entries), Profile::Custom);
         assert_eq!(text, "profile = classic\ncover = E\n");
+    }
+
+    #[test]
+    fn a_classic_file_from_before_r_reloaded_takes_r_shift_and_mouse5() {
+        let older = |extra: &[(&str, &str)]| {
+            let mut text = "profile = classic\nkeyboard_driving = 1\nvehicle_auto_center = 0\n".to_owned();
+            let mut entries = preset_entries(Profile::Classic);
+            for &(key, value) in CLASSIC_BEFORE_RELOAD_ON_R.iter().chain(extra) {
+                entries.insert(key.into(), value.into());
+            }
+            for (key, value) in &entries {
+                text = upsert_ini_key(&text, key, &[], value);
+            }
+            text
+        };
+        // The stock layout as it was: Classic PC, with the new keys and the options kept.
+        let mut text = older(&[]);
+        let mut entries = parse_ini_text(&text);
+        assert_eq!(load_profile(&mut text, &mut entries), Profile::Classic);
+        assert_eq!(entries.get("jump").map(String::as_str), Some("R"));
+        assert_eq!(entries.get("horn").map(String::as_str), Some("G, SHIFT"));
+        assert_eq!(entries.get("right_stick_drag").map(String::as_str), Some("MOUSE5"));
+        assert_eq!(entries.get("vehicle_auto_center").map(String::as_str), Some("0"));
+        assert_eq!(entries.get("keyboard_driving").map(String::as_str), Some("1"));
+        assert_eq!(parse_ini_text(&text), entries);
+        assert!(matches_preset(&entries, Profile::Classic));
+
+        // Without the puzzle-drag line (written before it existed): the same.
+        let mut text = remove_ini_keys(&older(&[]), &["right_stick_drag"]);
+        let mut entries = parse_ini_text(&text);
+        assert_eq!(load_profile(&mut text, &mut entries), Profile::Classic);
+        assert_eq!(entries.get("jump").map(String::as_str), Some("R"));
+
+        // One key changed by hand: Custom, and the file stays as it is.
+        let mut text = older(&[("walk", "N")]);
+        let before = text.clone();
+        let mut entries = parse_ini_text(&text);
+        assert_eq!(load_profile(&mut text, &mut entries), Profile::Custom);
+        assert_eq!(text, before);
     }
 
     #[test]
@@ -5101,10 +5172,11 @@ mod tests {
         };
         // Phone closed: Ctrl leans back, as before.
         assert_eq!(run(false, &ctrl), (0, -1.0));
-        // Phone open: Ctrl is B and does not lean; Shift still leans forward.
+        // Phone open: Ctrl is B and does not lean; Shift still leans forward (and is
+        // L3 at the wheel, the boost).
         assert_eq!(run(true, &ctrl), (B, 0.0));
-        assert_eq!(run(true, &[ks(0xA0)]), (0, 1.0));
-        assert_eq!(run(true, &[ks(0xA0), ks(0xA3)]), (B, 1.0));
+        assert_eq!(run(true, &[ks(0xA0)]), (LEFT_STICK, 1.0));
+        assert_eq!(run(true, &[ks(0xA0), ks(0xA3)]), (B | LEFT_STICK, 1.0));
         // Modern PC: B is R and Ctrl is L3, so Ctrl keeps leaning.
         let m = build_bindings(&HashMap::new());
         let (mut buttons, mut ly) = (0u32, -1.0f32);
@@ -5198,7 +5270,8 @@ mod tests {
         // #4199: the hint named the built-in (Modern PC) keys under Classic PC.
         let classic = |key: &str| default_hint_text(Profile::Classic, key).unwrap();
         assert_eq!(classic("sprint"), "Space");
-        assert_eq!(classic("jump"), "B");
+        assert_eq!(classic("jump"), "R");
+        assert_eq!(classic("horn"), "G, Shift");
         assert_eq!(classic("crouch"), "Shift");
         assert_eq!(classic("walk"), "G");
         assert_eq!(classic("headlights"), "H");
@@ -5231,8 +5304,8 @@ mod tests {
             let bindings = build_bindings(&entries);
             for (label, button) in [
                 ("Jump / Confirm (A)", A),
-                ("Melee (X)", X),
-                ("Reload / Crouch / Back (B)", B),
+                ("Melee / Reload (X)", X),
+                ("Crouch / Back (B)", B),
                 ("Sprint / Horn (LS)", LEFT_STICK),
             ] {
                 let row = CONTROLS.iter().find(|row| row.label == label).expect(label);
@@ -5259,9 +5332,9 @@ mod tests {
         // F / E interact or enter (Y), not D-pad Right.
         assert_eq!(press(b'F'), Y);
         assert_eq!(press(b'E'), Y);
-        // R moves the puzzle stick without pressing a pad button.
-        assert_eq!(press(b'R'), 0);
-        assert!(any_bound_vk_held(&[ks(b'R')], 0, &b.right_drag_vks));
+        // R reloads and is melee (X); Mouse5 alone drags the puzzle stick.
+        assert_eq!(press(b'R'), X);
+        assert!(!any_bound_vk_held(&[ks(b'R')], 0, &b.right_drag_vks));
         assert!(any_bound_vk_held(&[], MB_X2, &b.right_drag_vks));
         assert_eq!(press(b'Q'), RIGHT_SHOULDER);
         assert_eq!(press(b'C'), RIGHT_STICK);
@@ -5274,11 +5347,14 @@ mod tests {
             LEFT_SHOULDER | RIGHT_SHOULDER,
         );
         assert_eq!(eval_buttons(&b, &[], MB_MIDDLE, Seat::None, false, false), RIGHT_SHOULDER);
-        // Keyboard B still sends melee (X).
-        assert_eq!(press(b'B'), X);
-        // In a vehicle: Space handbrake is A (same button), G horn, Q D-pad Left, H headlights (X).
+        // Keyboard B is free.
+        assert_eq!(press(b'B'), 0);
+        // In a vehicle: Space handbrake is A (same button), G and Shift horn / boost (L3),
+        // Q D-pad Left, H headlights (X).
         assert_eq!(eval_buttons(&b, &[ks(0x20)], 0, Seat::Driver, false, false), A);
         assert_eq!(eval_buttons(&b, &[ks(b'G')], 0, Seat::Driver, false, false), LEFT_STICK);
+        assert_eq!(eval_buttons(&b, &[ks(0x10)], 0, Seat::Driver, false, false), LEFT_STICK);
+        assert_eq!(eval_buttons(&b, &[ks(0x10)], 0, Seat::BoatDriver, false, false), LEFT_STICK);
         assert_eq!(eval_buttons(&b, &[ks(b'Q')], 0, Seat::Driver, false, false), LEFT);
         assert_eq!(eval_buttons(&b, &[ks(b'H')], 0, Seat::Driver, false, false), X);
         // On foot G walks (no pad button) and H is only headlights in a vehicle.
@@ -6096,7 +6172,7 @@ mod tests {
         unique.dedup();
         assert_eq!(all.len(), unique.len(), "a key is bound to two flight actions: {all:?}");
         assert_eq!(b.left_drag_vks, vec![0x05]);
-        assert_eq!(b.right_drag_vks, vec![b'R', 0x06]);
+        assert_eq!(b.right_drag_vks, vec![0x06]);
         for k in PRESET_ADDITIONS {
             assert!(CLASSIC_PRESET.iter().any(|&(n, _)| n == *k), "{k} is not in the preset");
             assert!(CONTROLS.iter().any(|m| m.key == *k && m.default_text == "none"), "{k}: unbound by default");
