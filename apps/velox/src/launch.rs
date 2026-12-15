@@ -30,11 +30,17 @@ const OLDER_ENGINE_EXE: &str = "larp.exe";
 /// them, can turn each off. `LARP_COMMITTED_RT_PLACED_TEST`: render targets
 /// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
 /// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
-/// the title's command-list recording threads raised to its job threads'
-/// priority (LarpCity #6004).
-const VELOX_DEFAULTS: [(&str, &str); 2] = [
+/// the threads that record the command lists raised to the title's job
+/// threads' priority (LarpCity #6004); with deferred lists those are the
+/// translating threads. `LARP_DEFER_LISTS`: the title's list calls are
+/// written down and translated by the engine's own threads (LarpCity #6273).
+/// `LARP_SCOPED_COPY_BARRIER`: buffer copies no longer drain render-target
+/// and depth work (LarpCity #6560).
+const VELOX_DEFAULTS: [(&str, &str); 4] = [
     ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
     ("LARP_OPT_RECORD_PRIORITY", "1"),
+    ("LARP_DEFER_LISTS", "1"),
+    ("LARP_SCOPED_COPY_BARRIER", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
