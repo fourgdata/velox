@@ -22,7 +22,7 @@ on:
       pgo:
         description: 'Profile-guided optimization of the engine: off; train (an instrumented build that writes a profile while the game is played); use (optimized by velox.proftext on the velox-pgo branch)'
         type: choice
-        options: [off, train, use]
+        options: ['off', train, use]
         required: false
         default: 'off'
       tracy:
