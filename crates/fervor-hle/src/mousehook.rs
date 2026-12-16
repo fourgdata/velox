@@ -319,7 +319,8 @@ fn report_looks(now: u64) {
 /// look on the thread that owns that window. The title reads its messages at a point of its own
 /// in the frame: a look that came before that read found the newest motion not yet counted, and
 /// the view stopped for a frame while the mouse moved, then turned twice as far. A look on
-/// another thread cannot read that queue; the log says which it is, once.
+/// another thread cannot read that queue; the log says which it is, once. With the mouse read
+/// on the layer's own thread (`FERVOR_MOUSE_THREAD`, the default) nothing waits in that queue.
 fn read_queued_input() {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -329,6 +330,17 @@ fn read_queued_input() {
     const MOST: u64 = 512;
     let hwnd = mouse::raw_input_window();
     if hwnd == 0 {
+        return;
+    }
+    if mouse::reads_mouse_on_own_thread() {
+        if !THREADS_SAID.swap(true, Ordering::Relaxed) {
+            // SAFETY: plain calls on a window handle (a stale one makes the first return 0).
+            let (owner, here) =
+                unsafe { (GetWindowThreadProcessId(hwnd as _, std::ptr::null_mut()), GetCurrentThreadId()) };
+            tracing::info!(
+                "mouse camera: the title asks for the look on thread {here} and reads its window's messages on thread {owner}; the mouse is read on the layer's own thread as it comes"
+            );
+        }
         return;
     }
     // SAFETY: plain calls on a window handle (a stale one makes them fail) and a local message;

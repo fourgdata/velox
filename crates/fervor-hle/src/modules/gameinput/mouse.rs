@@ -35,6 +35,10 @@ use crate::vehicle::Seat;
 
 #[cfg(windows)]
 mod pad_cursor;
+#[cfg(windows)]
+mod sink;
+#[cfg(windows)]
+pub(crate) use sink::running as reads_mouse_on_own_thread;
 
 #[cfg(windows)]
 pub(crate) use pad_cursor::{on_controller_gesture, on_settings_opened};
@@ -2908,6 +2912,16 @@ fn owns_window_focus(capture_hwnd: usize, raw_input_hwnd: usize, hwnd: usize) ->
 #[cfg(windows)]
 thread_local! {
     static THREAD_HIDDEN_BY_HWND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The motion of a [`sink::FORWARDED`] message while the window reads it as `WM_INPUT`
+    /// ([`os_raw_mouse_delta`] gives it in place of a packet's).
+    static FORWARDED_DELTA: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether the `WM_INPUT` being read is the layer's mouse thread's ([`sink`]), whose camera
+/// share that thread has already given.
+#[cfg(windows)]
+fn reading_forwarded() -> bool {
+    FORWARDED_DELTA.with(|c| c.get().is_some())
 }
 
 #[cfg(windows)]
@@ -3013,6 +3027,11 @@ fn os_register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) -> bool {
     }) {
         return hook.map_or(default_ok, |f| f(hwnd as usize));
     }
+    // The layer's own thread when it runs; the window itself otherwise.
+    #[cfg(not(test))]
+    if sink::retarget(hwnd as usize) {
+        return true;
+    }
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RegisterRawInputDevices};
     let rid = RAWINPUTDEVICE {
         usUsagePage: 0x01, // HID_USAGE_PAGE_GENERIC
@@ -3103,6 +3122,9 @@ fn os_post_cursor_sync(hwnd: usize) {
 
 #[cfg(windows)]
 fn os_raw_mouse_delta(lparam: isize) -> Option<(i32, i32)> {
+    if let Some(delta) = FORWARDED_DELTA.with(std::cell::Cell::get) {
+        return Some(delta);
+    }
     #[cfg(test)]
     if let Some(delta) = with_mock_os(|mock| mock.raw_mouse_delta) {
         return delta;
@@ -3156,6 +3178,9 @@ fn register_raw_mouse_inner(hwnd: usize, force_retarget: bool) -> bool {
         return false;
     }
     let _ = load_config();
+    // The layer's mouse thread starts (once) before the lock below, which other threads take.
+    #[cfg(not(test))]
+    let _ = sink::ready();
     let raw_hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
     let outcome = {
         let mut guard = RAW_INPUT_HWND.lock().unwrap_or_else(|e| e.into_inner());
@@ -3204,6 +3229,7 @@ fn clear_raw_input_hwnd(hwnd: usize) -> bool {
     if hwnd == 0 {
         return false;
     }
+    sink::forget(hwnd);
     let mut guard = RAW_INPUT_HWND.lock().unwrap_or_else(|e| e.into_inner());
     if *guard == hwnd {
         *guard = 0;
@@ -3496,6 +3522,17 @@ pub fn handle_window_message(
     lparam: isize,
 ) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+    if message == sink::FORWARDED {
+        // The layer's mouse thread's motion since its last message, read as `WM_INPUT` was.
+        let (dx, dy) = sink::take_forwarded();
+        if (dx != 0 || dy != 0) && !reading_forwarded() {
+            FORWARDED_DELTA.with(|c| c.set(Some((dx, dy))));
+            let _ = handle_window_message(hwnd, wm::WM_INPUT, 0, 0);
+            FORWARDED_DELTA.with(|c| c.set(None));
+        }
+        return true;
+    }
 
     reconcile_thread_cursor();
 
@@ -3902,8 +3939,9 @@ pub fn handle_window_message(
                 if deliberate_motion(dx, dy) {
                     super::note_input(super::LastInput::KeyboardMouse);
                 }
-                // The direct camera's share (FERVOR_MOUSE_CAMERA=direct; nothing otherwise).
-                if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) {
+                // The direct camera's share (FERVOR_MOUSE_CAMERA=direct; nothing otherwise),
+                // unless the layer's mouse thread gave it as the packets came.
+                if !RIGHT_STICK_MOUSE_ACTIVE.load(Ordering::Relaxed) && !reading_forwarded() {
                     crate::mousehook::add_motion(dx, dy);
                 }
             }
@@ -8011,6 +8049,40 @@ mod tests {
         assert!(!mouse_captured());
         assert!(!pad_last_active());
         assert!(MAP_RELEASED.load(Ordering::Relaxed));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_mouse_thread_s_motion_is_read_by_the_window_as_its_raw_input() {
+        use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+        let _guard = INPUT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _mock = MockOsGuard::install();
+        let _reset = CaptureStateReset::save_and_reset(false);
+        let hwnd = 0x1001usize as windows_sys::Win32::Foundation::HWND;
+        crate::mapmouse::set_map_active_for_test(false);
+        assert!(set_capture(hwnd, true));
+        let _ = sink::take_forwarded();
+        RAW_MOTION.store(0, Ordering::Relaxed);
+        // A packet's own delta would be this; the forwarded motion is read in its place.
+        MockOsGuard::set_raw_mouse_delta(Some((3, 3)));
+
+        sink::pend_for_test(25, -7);
+        sink::pend_for_test(5, 2);
+        assert!(handle_window_message(hwnd, sink::FORWARDED, 0, 0), "the message is the layer's");
+        assert_eq!(pending_motion(), (30, -5));
+        assert!(mouse_captured());
+        assert!(!reading_forwarded());
+
+        // A message with nothing added since the last one reads nothing.
+        assert!(handle_window_message(hwnd, sink::FORWARDED, 0, 0));
+        assert_eq!(pending_motion(), (30, -5));
+
+        // Raw input the window gets itself still reads the packet.
+        assert!(!handle_window_message(hwnd, wm::WM_INPUT, 0, 0xCAFE));
+        assert_eq!(pending_motion(), (33, -2));
     }
 
     #[cfg(windows)]
