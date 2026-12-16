@@ -1,4 +1,4 @@
-//! The mods folder, `mods\` in the Velox folder. Velox ships no mods: the
+//! The mods folder, `mods\` in the Fervor folder. Fervor ships no mods: the
 //! player brings each mod's files. At each start the engine loads every
 //! `.dll` and `.asi` directly in `mods\`, then in `bin\mods\` and the shared
 //! `%LOCALAPPDATA%\larp\mods\`, in file-name order, each file name once
@@ -25,7 +25,7 @@ const ASI_HOSTS: [&str; 1] = ["vicehook.dll"];
 /// The folders the engine loads mods from, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    Velox,
+    Fervor,
     Bin,
     Shared,
 }
@@ -33,7 +33,7 @@ pub enum Place {
 impl Place {
     pub fn label(self) -> &'static str {
         match self {
-            Place::Velox => "mods",
+            Place::Fervor => "mods",
             Place::Bin => "bin\\mods",
             Place::Shared => "AppData (shared)",
         }
@@ -77,15 +77,15 @@ impl Mod {
     }
 }
 
-/// `mods\` in the Velox folder: where the launcher adds mods.
+/// `mods\` in the Fervor folder: where the launcher adds mods.
 pub fn folder(root: &Path) -> PathBuf {
     root.join(FOLDER)
 }
 
-/// The engine's mod folders for a Velox folder, in its order.
+/// The engine's mod folders for a Fervor folder, in its order.
 pub fn folders(root: &Path) -> Vec<(Place, PathBuf)> {
     let mut out = vec![
-        (Place::Velox, folder(root)),
+        (Place::Fervor, folder(root)),
         (Place::Bin, root.join("bin").join(FOLDER)),
     ];
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
@@ -183,7 +183,7 @@ fn files_in(dir: &Path) -> Vec<(PathBuf, u64)> {
         .collect()
 }
 
-/// Every mod in the engine's mod folders for this Velox folder.
+/// Every mod in the engine's mod folders for this Fervor folder.
 pub fn list(root: &Path) -> Vec<Mod> {
     statuses(
         folders(root)
@@ -325,7 +325,7 @@ pub fn add(root: &Path, files: &[PathBuf]) -> Result<Added, String> {
             Some("zip") => add_zip(&dir, file, &mut added)?,
             Some("7z" | "rar") => {
                 return Err(format!(
-                    "{}: Velox unpacks .zip files only. Unpack it with 7-Zip or WinRAR first, then add the files inside.",
+                    "{}: Fervor unpacks .zip files only. Unpack it with 7-Zip or WinRAR first, then add the files inside.",
                     file.display()
                 ));
             }
@@ -414,7 +414,7 @@ mod tests {
     use std::io::Write;
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("velox-mods-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fervor-mods-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -440,7 +440,7 @@ mod tests {
     fn statuses_follow_the_engine_s_order_hosts_and_duplicates() {
         let mods = statuses(vec![
             (
-                Place::Velox,
+                Place::Fervor,
                 files(&["b.asi", "ViceHook.dll", "a.asi", "notes.ini", "old.dll.off"]),
             ),
             (Place::Bin, files(&["a.asi", "c.dll", "old.dll"])),
@@ -453,13 +453,13 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ("ViceHook.dll", Place::Velox, Status::Loads),
-                ("a.asi", Place::Velox, host()),
-                ("b.asi", Place::Velox, host()),
-                ("old.dll", Place::Velox, Status::Off),
+                ("ViceHook.dll", Place::Fervor, Status::Loads),
+                ("a.asi", Place::Fervor, host()),
+                ("b.asi", Place::Fervor, host()),
+                ("old.dll", Place::Fervor, Status::Off),
                 // The same name in an earlier folder wins; one turned off
                 // there does not hide this one.
-                ("a.asi", Place::Bin, Status::Hidden(Place::Velox)),
+                ("a.asi", Place::Bin, Status::Hidden(Place::Fervor)),
                 ("c.dll", Place::Bin, Status::Loads),
                 ("old.dll", Place::Bin, Status::Loads),
             ]
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_turned_off_host_leaves_the_asi_files_to_the_engine() {
-        let mods = statuses(vec![(Place::Velox, files(&["a.asi", "vicehook.dll.off"]))]);
+        let mods = statuses(vec![(Place::Fervor, files(&["a.asi", "vicehook.dll.off"]))]);
         assert_eq!(mods[0].status, Status::Loads);
         assert_eq!(mods[1].status, Status::Off);
     }
@@ -483,7 +483,7 @@ mod tests {
         let find = |root: &Path| {
             list(root)
                 .into_iter()
-                .find(|m| m.place == Place::Velox && m.name == "Trainer.asi")
+                .find(|m| m.place == Place::Fervor && m.name == "Trainer.asi")
                 .unwrap()
         };
         set_on(&find(&root), false).unwrap();
@@ -497,7 +497,7 @@ mod tests {
         remove(&find(&root)).unwrap();
         assert!(dir.join(REMOVED).join("Trainer.asi").is_file());
         assert!(
-            list(&root).iter().all(|m| m.place != Place::Velox),
+            list(&root).iter().all(|m| m.place != Place::Fervor),
             "a removed mod is not listed"
         );
         fs::remove_dir_all(&root).unwrap();

@@ -1,7 +1,7 @@
-Velox
-=====
+Fervor
+======
 
-Velox runs your own copy of an Xbox Series game on Windows. It contains no
+Fervor runs your own copy of an Xbox Series game on Windows. It contains no
 game files: you need your own copy of the game.
 
 Made for NVIDIA GeForce RTX cards, and tuned for Intel CPUs first (AMD CPUs
@@ -9,18 +9,18 @@ work too). AMD and Intel Arc graphics cards are not supported.
 
 START
 -----
-Open Velox.exe. The pages are tabs along the top; PLAY (and Prepare
+Open Fervor.exe. The pages are tabs along the top; PLAY (and Prepare
 shaders, when they need it) stays at the top right on every page.
 
   Setup tab     Choose the game folder (the one with game_scarlett_master.exe),
                 set the high-performance GPU (laptops) and the NVIDIA shader
                 heap (asks for administrator once). RTX 20 and 30 cards: a
                 button downloads MFG Unlocker and NVIDIA Streamline from their
-                authors for DLSS frame generation (experimental; Velox does
-                not ship them). MVFG, Velox's own frame generator (F10), works
+                authors for DLSS frame generation (experimental; Fervor does
+                not ship them). MVFG, Fervor's own frame generator (F10), works
                 on any card without them.
   PC check tab  What this PC is (card, processor, memory, display) and the
-                settings Velox recommends for it, each with its reason:
+                settings Fervor recommends for it, each with its reason:
                 Recommended, or More FPS (costly effects turned down). Switch
                 off what to keep, then Apply.
   Graphics tab  The game's own options (the same as F10 in game), to change
@@ -33,7 +33,7 @@ shaders, when they need it) stays at the top right on every page.
                 its shaders at its menu (20 to 30 minutes); Prepare shaders
                 builds them before you play, with a progress bar, so the
                 game then starts straight away.
-  Mods tab      Velox comes without mods: download the ones you want, then add
+  Mods tab      Fervor comes without mods: download the ones you want, then add
                 their files or their .zip here (or drop them on the window).
                 Turn each mod on or off, or all of them at once. If the game
                 crashed, its next start is in Safe Mode (no mods, no frame
@@ -49,12 +49,20 @@ shaders, when they need it) stays at the top right on every page.
 
 In the game: F9 performance panel, F10 settings menu.
 
+FROM VELOX
+----------
+Fervor was called Velox until 0.8.0. Unpack this zip over your Velox folder
+and open Fervor.exe: your velox.ini settings are brought over, and the Builds
+tab moves Velox.exe, bin\velox-engine.exe and velox.ini to _old\. On the
+Setup tab, set the high-performance GPU and the NVIDIA shader heap again:
+Windows ties both to the engine's file name, now bin\fervor-engine.exe.
+
 FILES
 -----
-  Velox.exe              the launcher
-  velox.ini              its settings (written by the launcher)
+  Fervor.exe             the launcher
+  fervor.ini             its settings (written by the launcher)
   extra.env              optional: extra engine variables, NAME=value a line
-  bin\velox-engine.exe   the engine
+  bin\fervor-engine.exe  the engine
   bin\D3D12\             Direct3D 12 Agility SDK (Microsoft)
   bin\dlss\              NVIDIA DLSS, with its license
   bin\*.dll              Visual C++ runtime (Microsoft)
@@ -67,6 +75,6 @@ FILES
 
 LICENSE
 -------
-Velox is free software under the GNU General Public License, version 3 or
+Fervor is free software under the GNU General Public License, version 3 or
 later (LICENSE.txt). It comes with ABSOLUTELY NO WARRANTY.
-Source code and credits: https://github.com/fourgdata/velox
+Source code and credits: https://github.com/fervor-dev/fervor

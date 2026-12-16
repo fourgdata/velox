@@ -1,11 +1,11 @@
 //! The launcher's icon on Windows (Explorer, the taskbar, shortcuts) and
-//! its file details. The icon is made here from the Velox logo
-//! (`packaging/discord/velox.png`, 1024 px) in the sizes Windows shows, each
+//! its file details. The icon is made here from the Fervor logo
+//! (`packaging/discord/fervor.png`, 1024 px) in the sizes Windows shows, each
 //! a PNG inside the `.ico` file.
 
 use std::path::PathBuf;
 
-const LOGO: &str = "../../packaging/discord/velox.png";
+const LOGO: &str = "../../packaging/discord/fervor.png";
 /// The icon's sizes in pixels, largest first.
 const SIZES: [u32; 6] = [256, 64, 48, 32, 24, 16];
 
@@ -13,7 +13,7 @@ fn main() {
     println!("cargo:rerun-if-changed={LOGO}");
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let ico = out.join("velox.ico");
+    let ico = out.join("fervor.ico");
     let logo = std::fs::read(LOGO).expect("the logo is part of the repository");
     std::fs::write(&ico, icon(&logo)).expect("OUT_DIR is writable");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -21,12 +21,12 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon(&ico.to_string_lossy());
-    res.set("FileDescription", "Velox launcher");
-    res.set("ProductName", "Velox");
+    res.set("FileDescription", "Fervor launcher");
+    res.set("ProductName", "Fervor");
     if let Err(e) = res.compile() {
         // A check of the Windows build from another system has no resource
         // compiler; the launcher builds without its icon there.
-        println!("cargo:warning=velox: no icon in the launcher, the resource compiler failed: {e}");
+        println!("cargo:warning=fervor: no icon in the launcher, the resource compiler failed: {e}");
     }
 }
 

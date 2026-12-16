@@ -1,4 +1,4 @@
-//! Velox's mouse and keyboard layout: written as `controls.ini` in the Velox
+//! Fervor's mouse and keyboard layout: written as `controls.ini` in the Fervor
 //! folder before the first start, so a new install plays with it. A folder
 //! that already has a `controls.ini` keeps its own; F10 -> Controls can
 //! switch to the engine's Classic PC or Modern PC layouts at any time.
@@ -11,7 +11,7 @@ use std::path::Path;
 /// wheel, Space jumps, R reloads, Ctrl crouches, F and E enter vehicles and
 /// interact), which it fills in from `profile = classic` at the next start.
 pub const LAYOUT: &str = "\
-; Velox mouse & keyboard controls (editable live in F10 -> Controls).
+; Fervor mouse & keyboard controls (editable live in F10 -> Controls).
 ; Classic PC layout: Shift runs (nitro at the wheel), Space jumps, R reloads, Ctrl crouches,
 ; F / E enter vehicles and interact.
 ; The game fills in every key of the layout on its next start.
@@ -23,7 +23,7 @@ keyboard_driving = 1
 /// buttons for the game's own scheme (Shift jumped, Ctrl ran);
 /// [`write_if_missing`] replaces it where it is still as written.
 const LAYOUT_0_6_0: &str = "\
-; Velox's mouse & keyboard layout (editable live in F10 -> Controls).
+; Fervor's mouse & keyboard layout (editable live in F10 -> Controls).
 ; F10 -> Controls can switch to Classic PC or Modern PC; any rebind is saved here.
 ; Delete this file to have the launcher write this layout again.
 profile = custom
@@ -86,8 +86,8 @@ wheel_radial_panels = 1
 ";
 
 /// Writes [`LAYOUT`] as `root\controls.ini` when no `controls.ini` is where
-/// the engine looks for one (the Velox folder, the title's data folder,
-/// `bin`), or where the Velox folder's is [`LAYOUT_0_6_0`] unchanged. True
+/// the engine looks for one (the Fervor folder, the title's data folder,
+/// `bin`), or where the Fervor folder's is [`LAYOUT_0_6_0`] unchanged. True
 /// if it wrote the file.
 pub fn write_if_missing(root: &Path) -> io::Result<bool> {
     let own = root.join("controls.ini");
@@ -111,7 +111,7 @@ mod tests {
 
     fn folder(name: &str) -> std::path::PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("velox-controls-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("fervor-controls-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

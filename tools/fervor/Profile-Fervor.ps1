@@ -1,11 +1,11 @@
-# Records where Velox's CPU time goes while the game runs, with the Tracy
+# Records where Fervor's CPU time goes while the game runs, with the Tracy
 # profiler's command-line tools, and writes a per-zone CSV next to this script.
 #
-# Use it with the PROFILING build of Velox (velox-tracy-*, made by the release
-# workflow with its tracy input set; Builds tab of Velox.exe), whose engine
+# Use it with the PROFILING build of Fervor (fervor-tracy-*, made by the release
+# workflow with its tracy input set; Builds tab of Fervor.exe), whose engine
 # carries Tracy zones. A normal build gathers nothing.
 #
-#   1. Start the game from Velox.exe and load into the world.
+#   1. Start the game from Fervor.exe and load into the world.
 #   2. Run profile.cmd (beside this script, or Record a profile on the Builds
 #      tab) and keep playing as you normally
 #      would (drive through the city) until it says it is done.
@@ -36,14 +36,14 @@ if (-not (Test-Path $capture) -or -not (Test-Path $csv)) {
     Remove-Item $zip
 }
 
-if (-not (Get-Process -Name velox-engine, larp -ErrorAction SilentlyContinue)) {
-    throw 'The game is not running: start it from Velox.exe, load into the world, then run this again.'
+if (-not (Get-Process -Name fervor-engine, larp -ErrorAction SilentlyContinue)) {
+    throw 'The game is not running: start it from Fervor.exe, load into the world, then run this again.'
 }
 if ($Fine) { Write-Warning 'LARP_TRACY_FINE is read when the game starts: set it in user.env before starting the game.' }
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$trace = Join-Path $here "velox-$stamp.tracy"
-$zones = Join-Path $here "velox-$stamp.zones.csv"
+$trace = Join-Path $here "fervor-$stamp.tracy"
+$zones = Join-Path $here "fervor-$stamp.zones.csv"
 Write-Host "recording $Seconds s: keep playing (drive around the city) until this says it is done"
 & $capture -a 127.0.0.1 -o $trace -s $Seconds -f
 if ($LASTEXITCODE -ne 0) { throw "tracy-capture exited $LASTEXITCODE" }

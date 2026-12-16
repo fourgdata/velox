@@ -1,17 +1,17 @@
-name: Velox release build
+name: Fervor release build
 
 # Builds larp.exe for x86-64-v3 (AVX2) CPUs and compiles the replacement
 # shaders, then uploads them with packaging/user.env as one artifact to drop
 # into an existing Larp folder.
-#   release: the `velox` profile (fat LTO, one codegen unit), to play.
+#   release: the `fervor` profile (fat LTO, one codegen unit), to play.
 #   tracy:   the `tracy` profile with Tracy zones, to measure with
-#            tools/velox/profile.cmd. Slower; not for playing. Built only
+#            tools/fervor/profile.cmd. Slower; not for playing. Built only
 #            when the `tracy` input asks for it (never for a pushed tag).
 on:
   workflow_dispatch:
     inputs:
       release:
-        description: 'Release tag to publish both builds under (as velox-0.1.0); empty for artifacts only'
+        description: 'Release tag to publish both builds under (as fervor-0.1.0); empty for artifacts only'
         required: false
         default: ''
       draft:
@@ -20,7 +20,7 @@ on:
         required: false
         default: false
       pgo:
-        description: 'Profile-guided optimization of the engine: off; train (an instrumented build that writes a profile while the game is played); use (optimized by velox.proftext on the velox-pgo branch)'
+        description: 'Profile-guided optimization of the engine: off; train (an instrumented build that writes a profile while the game is played); use (optimized by fervor.proftext on the fervor-pgo branch)'
         type: choice
         options: ['off', train, use]
         required: false
@@ -31,7 +31,7 @@ on:
         required: false
         default: false
   push:
-    tags: ['velox-*']
+    tags: ['fervor-*']
 
 env:
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release }}
@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       # The profiling build only when asked: players need the release one.
       matrix:
-        include: ${{ fromJSON(inputs.tracy && '[{"variant":"release","profile":"velox","features":""},{"variant":"tracy","profile":"tracy","features":"--features tracy"}]' || '[{"variant":"release","profile":"velox","features":""}]') }}
+        include: ${{ fromJSON(inputs.tracy && '[{"variant":"release","profile":"fervor","features":""},{"variant":"tracy","profile":"tracy","features":"--features tracy"}]' || '[{"variant":"release","profile":"fervor","features":""}]') }}
     env:
       CARGO_TERM_COLOR: always
       RUSTFLAGS: -C target-cpu=x86-64-v3
@@ -60,11 +60,11 @@ jobs:
       - name: Name the build
         shell: bash
         run: |
-          if [ -n "${RELEASE_TAG}" ]; then name="${RELEASE_TAG}"; else name="velox-$(git rev-parse --short=8 HEAD)"; fi
-          if [ "${{ matrix.variant }}" = tracy ]; then name="${name/velox/velox-tracy}"; fi
-          # The engine's window title shows "Velox <this>".
-          echo "LARP_BUILD=${name#velox-}" >> "$GITHUB_ENV"
-          echo "VELOX_NAME=$name" >> "$GITHUB_ENV"
+          if [ -n "${RELEASE_TAG}" ]; then name="${RELEASE_TAG}"; else name="fervor-$(git rev-parse --short=8 HEAD)"; fi
+          if [ "${{ matrix.variant }}" = tracy ]; then name="${name/fervor/fervor-tracy}"; fi
+          # The engine's window title shows "Fervor <this>".
+          echo "LARP_BUILD=${name#fervor-}" >> "$GITHUB_ENV"
+          echo "FERVOR_NAME=$name" >> "$GITHUB_ENV"
 
       - name: Install the pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
@@ -72,7 +72,7 @@ jobs:
       # PGO_FLAGS and PGO_FEATURES go to the engine's build only (the
       # release variant): `train` instruments it and adds the writer that
       # saves its counts during play (apps/larp/src/pgo.rs); `use` builds it
-      # with the profile merged from the velox-pgo branch's velox.proftext,
+      # with the profile merged from the fervor-pgo branch's fervor.proftext,
       # which `llvm-profdata merge --text` makes from the training runs.
       - name: Profile-guided optimization
         if: matrix.variant == 'release' && inputs.pgo != '' && inputs.pgo != 'off'
@@ -85,16 +85,16 @@ jobs:
           fi
           rustup component add llvm-tools
           profdata="$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-profdata.exe"
-          git fetch --depth=1 origin velox-pgo
-          git show FETCH_HEAD:velox.proftext > "$RUNNER_TEMP/velox.proftext"
-          "$profdata" merge -o "$RUNNER_TEMP/velox.profdata" "$RUNNER_TEMP/velox.proftext"
-          "$profdata" show "$RUNNER_TEMP/velox.profdata" | tail -n 4
-          echo "PGO_FLAGS=-Cprofile-use=$(cygpath -w "$RUNNER_TEMP/velox.profdata") -Cllvm-args=-no-pgo-warn-mismatch" >> "$GITHUB_ENV"
+          git fetch --depth=1 origin fervor-pgo
+          git show FETCH_HEAD:fervor.proftext > "$RUNNER_TEMP/fervor.proftext"
+          "$profdata" merge -o "$RUNNER_TEMP/fervor.profdata" "$RUNNER_TEMP/fervor.proftext"
+          "$profdata" show "$RUNNER_TEMP/fervor.profdata" | tail -n 4
+          echo "PGO_FLAGS=-Cprofile-use=$(cygpath -w "$RUNNER_TEMP/fervor.profdata") -Cllvm-args=-no-pgo-warn-mismatch" >> "$GITHUB_ENV"
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: velox-${{ matrix.variant }}
+          key: fervor-${{ matrix.variant }}
 
       - name: Build the engine
         env:
@@ -103,11 +103,11 @@ jobs:
 
       - name: Build the launcher
         if: matrix.variant == 'release'
-        run: cargo build --locked --profile velox -p velox
+        run: cargo build --locked --profile fervor -p fervor
 
       - name: Test the launcher
         if: matrix.variant == 'release'
-        run: cargo test --locked -p velox
+        run: cargo test --locked -p fervor
 
       - name: Test the console instruction translation
         if: matrix.variant == 'release'
@@ -116,28 +116,28 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP $env:VELOX_NAME
+          $out = Join-Path $env:RUNNER_TEMP $env:FERVOR_NAME
           New-Item -ItemType Directory -Force (Join-Path $out 'bin'), (Join-Path $out 'tools') | Out-Null
-          Copy-Item "target\${{ matrix.profile }}\larp.exe" (Join-Path $out 'bin\velox-engine.exe')
+          Copy-Item "target\${{ matrix.profile }}\larp.exe" (Join-Path $out 'bin\fervor-engine.exe')
           Copy-Item -Recurse target\shader-replace (Join-Path $out 'bin\shader-replace')
-          if ('${{ matrix.variant }}' -eq 'release') { Copy-Item target\velox\velox.exe (Join-Path $out 'Velox.exe') }
-          Copy-Item tools\velox\Profile-Velox.ps1, tools\velox\profile.cmd (Join-Path $out 'tools')
+          if ('${{ matrix.variant }}' -eq 'release') { Copy-Item target\fervor\fervor.exe (Join-Path $out 'Fervor.exe') }
+          Copy-Item tools\fervor\Profile-Fervor.ps1, tools\fervor\profile.cmd (Join-Path $out 'tools')
           Copy-Item packaging\README.txt, packaging\controls.example.ini $out
           Copy-Item LICENSE (Join-Path $out 'LICENSE.txt')
-          (Get-FileHash (Join-Path $out 'bin\velox-engine.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'velox-engine.exe.sha256')
-          "VELOX_OUT=$out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          (Get-FileHash (Join-Path $out 'bin\fervor-engine.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'fervor-engine.exe.sha256')
+          "FERVOR_OUT=$out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       # What the engine needs beside it, so the zip runs on its own: the
       # Direct3D 12 Agility SDK (bin\D3D12, the engine's D3D12SDKPath), NVIDIA
       # DLSS super resolution, ray reconstruction and frame generation
       # (bin\dlss), and the Visual C++ runtime. Each download is checked
       # against a pinned SHA-256 (the same files LarpCity v1.3.1 ships).
-      # Velox is for NVIDIA cards, so AMD FSR is not included.
+      # Fervor is for NVIDIA cards, so AMD FSR is not included.
       - name: Add the runtimes
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = $env:VELOX_OUT
+          $out = $env:FERVOR_OUT
           $tmp = Join-Path $env:RUNNER_TEMP 'runtimes'
           New-Item -ItemType Directory -Force $tmp, (Join-Path $out 'bin\D3D12'), (Join-Path $out 'bin\dlss') | Out-Null
           function Test-Sha($path, $sha) {
@@ -183,12 +183,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.VELOX_NAME }}
-          path: ${{ env.VELOX_OUT }}
+          name: ${{ env.FERVOR_NAME }}
+          path: ${{ env.FERVOR_OUT }}
           retention-days: 30
           if-no-files-found: error
 
-  # With a release tag (a pushed velox-* tag, or the `release` input): one
+  # With a release tag (a pushed fervor-* tag, or the `release` input): one
   # GitHub release with both builds as zips, which anyone can download
   # without signing in (artifacts need a sign-in).
   release:
@@ -208,9 +208,9 @@ jobs:
           cd builds
           for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
           ls -la
-          notes="Velox build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play."
-          if [ -f "${RELEASE_TAG/velox/velox-tracy}.zip" ]; then
-            notes="$notes ${RELEASE_TAG/velox/velox-tracy}.zip is the profiling build for tools/velox/profile.cmd."
+          notes="Fervor build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play."
+          if [ -f "${RELEASE_TAG/fervor/fervor-tracy}.zip" ]; then
+            notes="$notes ${RELEASE_TAG/fervor/fervor-tracy}.zip is the profiling build for tools/fervor/profile.cmd."
           fi
           notes="$notes Install steps are in the README."
           draft=""

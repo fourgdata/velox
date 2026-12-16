@@ -290,7 +290,7 @@ impl Look {
     }
 }
 
-// Velox's palette for the panels: carbon, a red line around the menu, the
+// Fervor's palette for the panels: carbon, a red line around the menu, the
 // title and the row picked on red bands, values in a light red.
 const BACKGROUND: [u8; 3] = [14, 14, 17];
 const BORDER: [u8; 3] = [232, 38, 51];
@@ -298,7 +298,7 @@ const TITLE_BAND: [u8; 3] = [70, 14, 22];
 const SELECTED_BAND: [u8; 3] = [104, 22, 32];
 const RULE: [u8; 3] = [58, 46, 50];
 const MARK: [u8; 3] = [242, 242, 244];
-/// The frame rate in the performance panels: Velox's red.
+/// The frame rate in the performance panels: Fervor's red.
 pub const RATE_RED: [u8; 3] = [255, 48, 48];
 
 fn tone(tone: Tone) -> [u8; 3] {

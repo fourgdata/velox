@@ -1,5 +1,5 @@
-//! The launcher's look: carbon greys with the red of Velox's in-game menu
-//! (F10) and frame counter, Segoe UI where Windows has it, and the Velox
+//! The launcher's look: carbon greys with the red of Fervor's in-game menu
+//! (F10) and frame counter, Segoe UI where Windows has it, and the Fervor
 //! logo for the window icon and the side bar.
 
 use eframe::egui::{
@@ -29,8 +29,8 @@ pub fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// The Velox logo, 1024 px square.
-const LOGO_PNG: &[u8] = include_bytes!("../../../packaging/discord/velox.png");
+/// The Fervor logo, 1024 px square.
+const LOGO_PNG: &[u8] = include_bytes!("../../../packaging/discord/fervor.png");
 
 /// The logo at a quarter of its size (256 px), for the window icon and the
 /// side bar.
@@ -529,7 +529,7 @@ fn sweep(painter: &egui::Painter, rect: Rect, p: f32, strength: f32) {
     painter.add(Shape::mesh(mesh));
 }
 
-/// A progress bar in Velox's red: a gradient fill that glides to its
+/// A progress bar in Fervor's red: a gradient fill that glides to its
 /// value, a light that runs along it and a beating head. Repaints while
 /// shown.
 pub fn progress(ui: &mut egui::Ui, fraction: f32, height: f32) -> egui::Response {
@@ -554,7 +554,7 @@ pub fn progress_in(painter: &egui::Painter, rect: Rect, fraction: f32, time: f64
         rect.min,
         pos2(rect.left() + rect.width() * fraction, rect.bottom()),
     );
-    // Left to right, deep red to Velox red to a light head.
+    // Left to right, deep red to Fervor red to a light head.
     let mut mesh = egui::Mesh::default();
     for (i, (x, color)) in [
         (filled.left(), RED_DEEP),

@@ -73,10 +73,10 @@ debug = "line-tables-only"
 # `larp-gpu`, and without this nothing is inlined over that line.
 lto = "thin"
 
-# Velox's shipped build (`cargo build --profile velox -p larp`): release plus
+# Fervor's shipped build (`cargo build --profile fervor -p larp`): release plus
 # whole-program LTO and one codegen unit, so the per-draw path that runs from
 # `larp-hle` through `larp-gpu` is optimized as one unit. Slower to build.
-[profile.velox]
+[profile.fervor]
 inherits = "release"
 lto = "fat"
 codegen-units = 1

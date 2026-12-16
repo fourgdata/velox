@@ -1,7 +1,8 @@
 name: CI
 
-# Velox: full CI on pull requests and on demand only, to save Actions minutes
-# on pushes; the release build is velox-release.yml.
+# Fervor: full CI on pull requests and on demand only, to save Actions minutes
+# on pushes; the release build is velox-release.yml (its file keeps the old
+# name until this branch is in main: a manual run needs the file there).
 on:
   pull_request:
     branches: [main]

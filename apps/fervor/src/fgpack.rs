@@ -1,7 +1,7 @@
 //! Frame generation for GeForce RTX 20 and 30 cards: MFG Unlocker
 //! (<https://github.com/dashdogy/MFG-Unlocker>, MIT, with program data from
 //! Intel's XeSS SDK under Intel's terms) and NVIDIA Streamline's runtime
-//! (<https://github.com/NVIDIA-RTX/Streamline>, MIT). Velox ships neither:
+//! (<https://github.com/NVIDIA-RTX/Streamline>, MIT). Fervor ships neither:
 //! on the player's request the launcher downloads each from its author's
 //! release, checks the archive's and every file's SHA-256, and puts the files
 //! where the engine looks for them: `mfg\MFGUnlocker.dll` (known by its
@@ -23,7 +23,7 @@ use std::time::Duration;
 pub struct File {
     /// Its path inside the archive.
     inside: &'static str,
-    /// Where it goes, relative to the Velox folder.
+    /// Where it goes, relative to the Fervor folder.
     to: &'static str,
     sha256: &'static str,
 }
@@ -95,9 +95,9 @@ pub const PARTS: [Part; 2] = [
 ];
 
 /// Says where the unlocker came from, beside it.
-const NOTE: &str = "MFGUnlocker.dll was downloaded by the Velox launcher from its author's \
+const NOTE: &str = "MFGUnlocker.dll was downloaded by the Fervor launcher from its author's \
 release: https://github.com/dashdogy/MFG-Unlocker (MIT licence; it carries program data from \
-Intel's XeSS SDK, under Intel's terms). Velox does not ship it. Remove it on the launcher's \
+Intel's XeSS SDK, under Intel's terms). Fervor does not ship it. Remove it on the launcher's \
 Setup tab, or delete this folder.\r\n";
 const NOTE_FILE: &str = "mfg/README.txt";
 
@@ -148,7 +148,7 @@ fn download(part: &Part, path: &Path, status: &dyn Fn(String)) -> Result<(), Str
     let _ = fs::remove_file(path);
     let mut child = crate::launch::hidden(
         Command::new("curl.exe")
-            .args(["-fsSL", "--retry", "2", "-A", "velox-launcher", "-o"])
+            .args(["-fsSL", "--retry", "2", "-A", "fervor-launcher", "-o"])
             .arg(path)
             .arg(part.url),
     )
@@ -266,7 +266,7 @@ mod tests {
     use std::io::Write;
 
     fn temp(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("velox-fgpack-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fervor-fgpack-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -344,7 +344,7 @@ mod tests {
         );
         assert!(!root.join("mfg/b.dll").exists());
 
-        // Remove takes only Velox's files; the player's own stay.
+        // Remove takes only Fervor's files; the player's own stay.
         write_new(&root.join("mfg/MFGUnlocker.dll"), b"x").unwrap();
         write_new(&root.join("streamline/sl.interposer.dll"), b"x").unwrap();
         assert!(any_installed(&root) && !installed(&root));

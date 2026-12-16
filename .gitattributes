@@ -7,6 +7,6 @@ linux/*.sh text eol=lf
 linux/tests/*.sh text eol=lf
 linux/*.env text eol=lf
 docs/linux.md text eol=lf
-tools/velox/*.cmd text eol=crlf
+tools/fervor/*.cmd text eol=crlf
 packaging/*.txt text eol=crlf
 packaging/*.ini text eol=crlf

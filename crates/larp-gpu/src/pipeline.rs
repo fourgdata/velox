@@ -188,7 +188,7 @@ pub(crate) struct Translated {
 /// once the title is in play ([`shed_code`]): every pipeline is made from
 /// it again only when it is made, and the shader cache on disk has it.
 ///
-/// Velox: lets go of the code of some 19,000 translations (0.7 GB of RAM in
+/// Fervor: lets go of the code of some 19,000 translations (0.7 GB of RAM in
 /// one run) after warm-up.
 enum Code {
     /// Still in `host.dxil` (made here and not kept: the tests', a variant's).

@@ -2,14 +2,14 @@
 //! switching between them, installing the newest release from GitHub, and
 //! moving the older package's files out of the way.
 
-use crate::launch::{ENGINE_EXE, hidden};
+use crate::launch::{ENGINE_EXE, VELOX_ENGINE_EXE, hidden};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const REPO: &str = "fourgdata/velox";
+pub const REPO: &str = "fervor-dev/fervor";
 pub const BUILDS: &str = "_builds";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +26,7 @@ impl Build {
     }
 
     fn engine(&self) -> Option<PathBuf> {
-        ["velox-engine.exe", "larp.exe"]
+        [ENGINE_EXE, VELOX_ENGINE_EXE, "larp.exe"]
             .into_iter()
             .map(|n| self.dir.join("bin").join(n))
             .find(|p| p.is_file())
@@ -53,7 +53,11 @@ pub fn sha256_of(path: &Path) -> io::Result<String> {
 }
 
 fn stated_sha(dir: &Path) -> Option<String> {
-    ["velox-engine.exe.sha256", "larp.exe.sha256"]
+    [
+        "fervor-engine.exe.sha256",
+        "velox-engine.exe.sha256",
+        "larp.exe.sha256",
+    ]
         .into_iter()
         .find_map(|n| fs::read_to_string(dir.join(n)).ok())
         .and_then(|t| {
@@ -111,7 +115,7 @@ pub struct Installed {
     pub launcher_updated: bool,
 }
 
-/// Installs a build from `_builds\`: its engine as `bin\velox-engine.exe`
+/// Installs a build from `_builds\`: its engine as `bin\fervor-engine.exe`
 /// (after its checksum is checked), its replacement shaders and tools, and
 /// its launcher when it differs from the running one.
 pub fn install(root: &Path, build: &Build) -> Result<Installed, String> {
@@ -170,13 +174,13 @@ pub fn install(root: &Path, build: &Build) -> Result<Installed, String> {
         }
     }
     let mut done = Installed::default();
-    let new_launcher = build.dir.join("Velox.exe");
+    let new_launcher = build.dir.join("Fervor.exe");
     if let Ok(current) = std::env::current_exe()
         && new_launcher.is_file()
         && sha256_of(&new_launcher).ok() != sha256_of(&current).ok()
     {
         // A running program can be renamed but not overwritten.
-        let old = current.with_file_name("Velox.old.exe");
+        let old = current.with_file_name("Fervor.old.exe");
         let _ = fs::remove_file(&old);
         if fs::rename(&current, &old).is_ok() {
             fs::copy(&new_launcher, &current).map_err(|e| format!("updating the launcher: {e}"))?;
@@ -199,7 +203,7 @@ pub fn installed(root: &Path, builds: &[Build]) -> Option<String> {
     }
     if stated_sha(root).as_deref() == Some(sha.as_str()) {
         return Some(format!(
-            "velox-{} (came with this launcher)",
+            "fervor-{} (came with this launcher)",
             env!("CARGO_PKG_VERSION")
         ));
     }
@@ -209,7 +213,7 @@ pub fn installed(root: &Path, builds: &[Build]) -> Option<String> {
 fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
     let out = hidden(
         Command::new("curl.exe")
-            .args(["-fsSL", "--retry", "2", "-A", "velox-launcher"])
+            .args(["-fsSL", "--retry", "2", "-A", "fervor-launcher"])
             .args(args),
     )
     .output()
@@ -295,9 +299,10 @@ pub fn download(
     Ok(out)
 }
 
-/// Files of the package Velox started from, which the launcher replaces.
-/// Paths are relative to the Velox folder.
-const OLDER_FILES: [&str; 17] = [
+/// Files of the packages Fervor started from, which the launcher replaces:
+/// LarpCity's scripts, then Velox's (Fervor's name before 0.8.0). Paths are
+/// relative to the Fervor folder.
+const OLDER_FILES: [&str; 25] = [
     "series-s.cmd",
     "series-x.cmd",
     "configure.cmd",
@@ -315,6 +320,14 @@ const OLDER_FILES: [&str; 17] = [
     "bin/configure.ps1",
     "bin/update-from-old-folder.ps1",
     "bin/larp.exe",
+    "Velox.exe",
+    "Velox.old.exe",
+    "velox.ini",
+    "bin/velox-engine.exe",
+    "velox-engine.exe.sha256",
+    "tools/Profile-Velox.ps1",
+    "cache/velox-shaders.txt",
+    "cache/velox-prepare-progress.txt",
 ];
 
 pub fn older_files(root: &Path) -> Vec<PathBuf> {
@@ -323,9 +336,9 @@ pub fn older_files(root: &Path) -> Vec<PathBuf> {
         .map(|f| root.join(f))
         .filter(|p| p.is_file())
         .collect();
-    // The older package's README (Velox's own names Velox first).
+    // The older package's README (Fervor's own names Fervor first).
     let readme = root.join("README.txt");
-    if fs::read_to_string(&readme).is_ok_and(|t| !t.trim_start().starts_with("Velox")) {
+    if fs::read_to_string(&readme).is_ok_and(|t| !t.trim_start().starts_with("Fervor")) {
         out.push(readme);
     }
     // Builds unpacked with the older engine name.
@@ -339,13 +352,13 @@ pub fn older_files(root: &Path) -> Vec<PathBuf> {
 
 /// Moves the older package's files into `_old\` (nothing is deleted).
 /// Variables in `user.env` the launcher has no control for are kept in
-/// `extra.env`. The engine must already be in place as `velox-engine.exe`,
-/// and the settings saved to `velox.ini`.
+/// `extra.env`. The engine must already be in place as `fervor-engine.exe`,
+/// and the settings saved to `fervor.ini`.
 pub fn tidy(root: &Path) -> Result<usize, String> {
     if !root.join("bin").join(ENGINE_EXE).is_file() {
-        return Err("Install a Velox 0.2 or newer build first.".to_owned());
+        return Err("Install a Fervor 0.2 or newer build first.".to_owned());
     }
-    if !root.join("velox.ini").is_file() {
+    if !root.join("fervor.ini").is_file() {
         return Err("Save the settings first.".to_owned());
     }
     let user_env = crate::config::read_or_empty(&root.join("user.env")).unwrap_or_default();
@@ -402,15 +415,15 @@ mod tests {
 
     #[test]
     fn reads_the_release_answer() {
-        let body = br#"{"tag_name":"velox-0.2.0","assets":[
-            {"name":"velox-0.2.0.zip","browser_download_url":"https://example.invalid/a.zip"},
+        let body = br#"{"tag_name":"fervor-0.2.0","assets":[
+            {"name":"fervor-0.2.0.zip","browser_download_url":"https://example.invalid/a.zip"},
             {"name":"notes.txt","browser_download_url":"https://example.invalid/n.txt"}]}"#;
         let r = parse_release(body).unwrap();
-        assert_eq!(r.tag, "velox-0.2.0");
+        assert_eq!(r.tag, "fervor-0.2.0");
         assert_eq!(
             r.zips,
             vec![(
-                "velox-0.2.0.zip".to_owned(),
+                "fervor-0.2.0.zip".to_owned(),
                 "https://example.invalid/a.zip".to_owned()
             )]
         );
@@ -418,7 +431,7 @@ mod tests {
 
     #[test]
     fn sha256_matches_the_standard_test_vector() {
-        let dir = std::env::temp_dir().join(format!("velox-sha-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fervor-sha-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let f = dir.join("abc");
         fs::write(&f, b"abc").unwrap();

@@ -1,5 +1,5 @@
-//! Starts the game with the engine (`bin\velox-engine.exe`): the variables
-//! and arguments it needs, the Velox folder as its working folder, and its
+//! Starts the game with the engine (`bin\fervor-engine.exe`): the variables
+//! and arguments it needs, the Fervor folder as its working folder, and its
 //! output in `logs\play.log`.
 
 use crate::config::{self, Console, GAME_EXE, Settings};
@@ -21,32 +21,33 @@ pub fn hidden(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// The engine's file name. A folder set up before Velox 0.2 has the older
-/// name, which [`engine`] still finds.
-pub const ENGINE_EXE: &str = "velox-engine.exe";
+/// The engine's file name. A folder set up by Velox (Fervor's name before
+/// 0.8.0) or before its 0.2 has an older name, which [`engine`] still finds.
+pub const ENGINE_EXE: &str = "fervor-engine.exe";
+pub const VELOX_ENGINE_EXE: &str = "velox-engine.exe";
 const OLDER_ENGINE_EXE: &str = "larp.exe";
 
-/// Engine switches Velox turns on for every start; `extra.env`, read after
+/// Engine switches Fervor turns on for every start; `extra.env`, read after
 /// them, can turn each off. `LARP_COMMITTED_RT_PLACED_TEST`: render targets
 /// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
 /// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
 /// the threads that record the command lists raised to the title's job
 /// threads' priority (LarpCity #6004).
 ///
-/// Velox 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
+/// Fervor 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
 /// `LARP_SCOPED_COPY_BARRIER` (LarpCity #6560). 0.7.1 leaves both at the
 /// engine's default (off) again: a fresh 0.7.0 install showed a model with a
 /// wrong texture and one with most of its head missing, and these two were
 /// the only default changes in how lists are recorded. `extra.env` can still
 /// turn either on (`=1`).
-const VELOX_DEFAULTS: [(&str, &str); 2] = [
+const FERVOR_DEFAULTS: [(&str, &str); 2] = [
     ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
     ("LARP_OPT_RECORD_PRIORITY", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
     let bin = root.join("bin");
-    [ENGINE_EXE, OLDER_ENGINE_EXE]
+    [ENGINE_EXE, VELOX_ENGINE_EXE, OLDER_ENGINE_EXE]
         .into_iter()
         .map(|n| bin.join(n))
         .find(|p| p.is_file())
@@ -120,7 +121,7 @@ fn err_path(log: &Path) -> PathBuf {
 }
 
 /// The variables a start of the game with `s` sets, in order (`None` takes
-/// one away): the folders, Velox's defaults, the settings, then `extra.env`.
+/// one away): the folders, Fervor's defaults, the settings, then `extra.env`.
 pub fn variables(root: &Path, s: &Settings) -> Vec<(String, Option<String>)> {
     let bin = root.join("bin");
     let path = |p: PathBuf| Some(p.display().to_string());
@@ -134,11 +135,11 @@ pub fn variables(root: &Path, s: &Settings) -> Vec<(String, Option<String>)> {
         ("LARP_TRAINER".to_owned(), Some("1".to_owned())),
     ];
     // Streamline from the launcher's RTX 20/30 download (`fgpack`), which the
-    // engine does not look for in the Velox folder by itself.
+    // engine does not look for in the Fervor folder by itself.
     if let Some(dir) = crate::fgpack::streamline_dir(root) {
         vars.push(("LARP_STREAMLINE_DIR".to_owned(), path(dir)));
     }
-    for (name, value) in VELOX_DEFAULTS {
+    for (name, value) in FERVOR_DEFAULTS {
         vars.push((name.to_owned(), Some(value.to_owned())));
     }
     for (name, value) in config::engine_env(s) {
@@ -257,7 +258,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("velox-launch-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fervor-launch-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("cache")).unwrap();
         root

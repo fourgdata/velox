@@ -1,11 +1,11 @@
-//! The PC check: what this PC is (from `velox-engine.exe recommend
+//! The PC check: what this PC is (from `fervor-engine.exe recommend
 //! --tsv`, which reads the card, the memory, the processor and the display
-//! without starting the game) and the settings Velox recommends for it.
+//! without starting the game) and the settings Fervor recommends for it.
 //!
-//! The recommendations are Velox's own, from its test runs on an RTX 5070
+//! The recommendations are Fervor's own, from its test runs on an RTX 5070
 //! Laptop (8 GB) with an Intel Core i7-14700HX, and from the reports the
 //! engine's own table cites (`docs/recommended-settings.md`). Each says why.
-//! They go to two files: the launcher's `velox.ini` (console, output size,
+//! They go to two files: the launcher's `fervor.ini` (console, output size,
 //! streaming budget, frame cap, cores, crowd and traffic) and the game's
 //! `settings.ini` (everything the in-game menu shows).
 
@@ -56,7 +56,7 @@ impl Pc {
         (self.vram_mb + 512) >> 10
     }
 
-    /// An NVIDIA RTX card: what Velox is made for.
+    /// An NVIDIA RTX card: what Fervor is made for.
     pub fn rtx(&self) -> bool {
         self.vendor == Vendor::Nvidia && self.gpu.to_ascii_uppercase().contains("RTX")
     }
@@ -205,7 +205,7 @@ pub enum Profile {
 /// Where a recommended setting is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// `velox.ini` (the launcher's Settings tab).
+    /// `fervor.ini` (the launcher's Settings tab).
     Launcher,
     /// The game's `settings.ini` (the Graphics tab, F10 in game).
     Game,
@@ -263,9 +263,9 @@ const SERIES_S_POOL_MB: u32 = 3977;
 /// The Series X title's own streaming pool, in MB.
 const SERIES_X_POOL_MB: u32 = 6236;
 
-const WHY_EFFECTS: &str = "Velox test runs on an RTX 5070 Laptop: with these effects lowered the city ran at about 34 fps where the defaults gave 28 to 30. Lighting and global illumination stay at their default, since low ones flicker on NVIDIA cards.";
+const WHY_EFFECTS: &str = "Fervor test runs on an RTX 5070 Laptop: with these effects lowered the city ran at about 34 fps where the defaults gave 28 to 30. Lighting and global illumination stay at their default, since low ones flicker on NVIDIA cards.";
 
-/// The costly effects the More FPS set turns down, with the values Velox's
+/// The costly effects the More FPS set turns down, with the values Fervor's
 /// test runs used.
 const EFFECTS: [(&str, &str, &str); 20] = [
     ("motion_blur", "Motion blur", "off"),
@@ -302,7 +302,7 @@ const EFFECTS: [(&str, &str, &str); 20] = [
     ("texture_upgrades_a_frame", "Texture upgrades a frame", "5"),
 ];
 
-/// The settings Velox recommends for `pc`.
+/// The settings Fervor recommends for `pc`.
 pub fn picks(pc: &Pc, profile: Profile) -> Vec<Pick> {
     let gb = pc.vram_mb;
     let known = gb > 0;
@@ -382,7 +382,7 @@ pub fn picks(pc: &Pc, profile: Profile) -> Vec<Pick> {
         let (mode, why) = if gb >= 7_000 {
             (
                 "ultra quality",
-                "Velox test runs: lower modes blur the streamed textures and gain little, because most of each frame's time does not shrink with the render size.",
+                "Fervor test runs: lower modes blur the streamed textures and gain little, because most of each frame's time does not shrink with the render size.",
             )
         } else if gb >= 5_500 {
             (
@@ -472,7 +472,7 @@ pub fn advice(pc: &Pc, gpu_preference_set: bool) -> Vec<String> {
     let mut out = Vec::new();
     if pc.vendor != Vendor::Nvidia {
         out.push(
-            "Velox is made for NVIDIA GeForce RTX cards. Other cards may run it, but these recommendations were not tested on them."
+            "Fervor is made for NVIDIA GeForce RTX cards. Other cards may run it, but these recommendations were not tested on them."
                 .to_owned(),
         );
     } else if !pc.rtx() {
@@ -485,7 +485,7 @@ pub fn advice(pc: &Pc, gpu_preference_set: bool) -> Vec<String> {
         );
         if !gpu_preference_set {
             out.push(
-                "Make Windows run Velox on the NVIDIA card: Setup tab, Set high performance."
+                "Make Windows run Fervor on the NVIDIA card: Setup tab, Set high performance."
                     .to_owned(),
             );
         }
@@ -646,7 +646,7 @@ pub fn rows(picks: Vec<Pick>, s: &Settings, game_text: &str) -> Vec<Row> {
 mod tests {
     use super::*;
 
-    /// Juan's laptop, as the engine reads it.
+    /// The RTX 5070 Laptop test PC, as the engine reads it.
     const LAPTOP: &str = "gpu\tNVIDIA GeForce RTX 5070 Laptop GPU\n\
 vendor\tnvidia\n\
 vram_mb\t8151\n\
@@ -658,7 +658,7 @@ display\t1920x1080 165\n\
 hdr\t0\n\
 heap\t1024\n\
 gpu_scheduling\t1\n\
-settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
+settings\tC:\\Fervor\\data\\7952987A\\settings.ini\n";
 
     #[test]
     fn the_engine_lines_read_back() {

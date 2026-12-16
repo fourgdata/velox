@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn the_running_log_and_its_err_file_are_read_together() {
-        let dir = std::env::temp_dir().join(format!("velox-console-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fervor-console-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("logs")).unwrap();
         let log = dir.join("logs").join("play.log");

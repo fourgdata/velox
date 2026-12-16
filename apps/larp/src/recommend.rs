@@ -181,7 +181,7 @@ mod tests {
             os: Os::Windows11,
             display: Some(Display { width: 1920, height: 1080, refresh_hz: 165, hdr: false }),
         };
-        let lines = pc_lines(&hw, Some("Intel(R) Core(TM) i7-14700HX\t"), Some(None), Some(false), Some(Path::new("C:\\Velox\\data\\7952987A\\settings.ini")));
+        let lines = pc_lines(&hw, Some("Intel(R) Core(TM) i7-14700HX\t"), Some(None), Some(false), Some(Path::new("C:\\Fervor\\data\\7952987A\\settings.ini")));
         assert_eq!(
             lines,
             [
@@ -196,7 +196,7 @@ mod tests {
                 "hdr\t0",
                 "heap\tdefault",
                 "gpu_scheduling\t0",
-                "settings\tC:\\Velox\\data\\7952987A\\settings.ini",
+                "settings\tC:\\Fervor\\data\\7952987A\\settings.ini",
             ]
         );
         let unknown = Hardware { gpu: String::new(), vendor: Vendor::Other, vram_mb: 0, ram_gb: 0, threads: 4, os: Os::Proton, display: None };

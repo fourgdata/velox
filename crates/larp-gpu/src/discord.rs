@@ -1,5 +1,5 @@
-//! Velox on Discord: while the game runs, the player's Discord profile shows
-//! "Playing Velox" with Velox's logo, the console the title runs as, the
+//! Fervor on Discord: while the game runs, the player's Discord profile shows
+//! "Playing Fervor" with Fervor's logo, the console the title runs as, the
 //! frame rate and the time played (Discord's Rich Presence). It goes through
 //! the Discord app's own local pipe (`\\.\pipe\discord-ipc-N`) and nowhere
 //! else; with Discord closed nothing happens, and a Discord opened later is
@@ -13,11 +13,11 @@ use std::sync::Mutex;
 use std::sync::Once;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Velox's application on Discord: its name is what the profile shows.
+/// Fervor's application on Discord: its name is what the profile shows.
 const APP_ID: &str = "1581672237013139551";
-/// The logo (`packaging/discord/velox.png`), at the commit that added it.
+/// The logo (`packaging/discord/fervor.png`), at the commit that added it.
 const LOGO: &str =
-    "https://raw.githubusercontent.com/fourgdata/velox/98b478612b4794d58f1f9f79808323b16df7c3d7/packaging/discord/velox.png";
+    "https://raw.githubusercontent.com/fervor-dev/fervor/98b478612b4794d58f1f9f79808323b16df7c3d7/packaging/discord/fervor.png";
 /// How often the profile is brought up to date (Discord takes at most five
 /// updates in twenty seconds).
 const EVERY: Duration = Duration::from_secs(20);
@@ -88,7 +88,7 @@ fn run(app: &str) {
             }
         }
         if !said {
-            tracing::info!("Discord: the profile shows Velox (LARP_DISCORD=0 for none)");
+            tracing::info!("Discord: the profile shows Fervor (LARP_DISCORD=0 for none)");
             said = true;
         }
         loop {
@@ -161,16 +161,16 @@ fn state_of(fps: f64, each: u32) -> String {
     }
 }
 
-/// What the profile shows under Velox's name, as Discord's `SET_ACTIVITY`.
+/// What the profile shows under Fervor's name, as Discord's `SET_ACTIVITY`.
 fn activity(started: u64, nonce: u64, state: &str) -> String {
     let details = format!("Running as {}", crate::console::current().name());
     let version = option_env!("RELEASE_TAG")
-        .and_then(|t| t.strip_prefix("velox-"))
+        .and_then(|t| t.strip_prefix("fervor-"))
         .filter(|v| !v.is_empty())
-        .map_or_else(|| "Velox".to_owned(), |v| format!("Velox {v}"));
+        .map_or_else(|| "Fervor".to_owned(), |v| format!("Fervor {v}"));
     format!(
         concat!(
-            r#"{{"cmd":"SET_ACTIVITY","nonce":"velox-{}","args":{{"pid":{},"activity":{{"#,
+            r#"{{"cmd":"SET_ACTIVITY","nonce":"fervor-{}","args":{{"pid":{},"activity":{{"#,
             r#""type":0,"details":"{}","state":"{}","timestamps":{{"start":{}}},"#,
             r#""assets":{{"large_image":"{}","large_text":"{}"}}}}}}}}"#
         ),
@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn the_activity_is_json_with_the_logo_and_the_start() {
         let a = activity(1_700_000_000, 3, "54 fps \"x\"");
-        assert!(a.starts_with(r#"{"cmd":"SET_ACTIVITY","nonce":"velox-3","args":{"pid":"#), "{a}");
+        assert!(a.starts_with(r#"{"cmd":"SET_ACTIVITY","nonce":"fervor-3","args":{"pid":"#), "{a}");
         assert!(a.contains(r#""state":"54 fps \"x\"""#), "{a}");
         assert!(a.contains(r#""timestamps":{"start":1700000000}"#), "{a}");
         assert!(a.contains(LOGO), "{a}");
@@ -239,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn velox_s_application_is_a_discord_id() {
+    fn fervor_s_application_is_a_discord_id() {
         assert!(APP_ID.len() >= 17 && APP_ID.bytes().all(|b| b.is_ascii_digit()));
     }
 

@@ -112,11 +112,11 @@ pub fn add_defender_exclusion(root: &Path) -> Result<(), String> {
     elevated(ps, &["-NoProfile", "-Command", &script])
 }
 
-/// A "Velox" shortcut on the desktop that opens this launcher.
+/// A "Fervor" shortcut on the desktop that opens this launcher.
 pub fn desktop_shortcut(exe: &Path, root: &Path) -> Result<(), String> {
     let script = format!(
-        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Velox.lnk')); \
-         $s.TargetPath = {}; $s.WorkingDirectory = {}; $s.Description = 'Velox launcher'; $s.Save()",
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'), 'Fervor.lnk')); \
+         $s.TargetPath = {}; $s.WorkingDirectory = {}; $s.Description = 'Fervor launcher'; $s.Save()",
         ps_quote(&exe.to_string_lossy()),
         ps_quote(&root.to_string_lossy())
     );
@@ -130,8 +130,8 @@ mod tests {
     #[test]
     fn quotes_are_doubled_inside_powershell_literals() {
         assert_eq!(
-            ps_quote(r"C:\Juan's Games\Velox"),
-            r"'C:\Juan''s Games\Velox'"
+            ps_quote(r"C:\Player's Games\Fervor"),
+            r"'C:\Player''s Games\Fervor'"
         );
     }
 }

@@ -3,7 +3,7 @@
 //! player presses Play, so the game starts warm instead of building them
 //! at its menu (20 to 30 minutes after an update).
 //!
-//! The launcher keeps a note, `cache\velox-shaders.txt`, of what the last
+//! The launcher keeps a note, `cache\fervor-shaders.txt`, of what the last
 //! complete build of them was made for: the engine and the start's
 //! variables and console. While the note matches, the shaders are ready.
 
@@ -23,11 +23,11 @@ pub fn listed_bytes(root: &Path) -> Option<u64> {
 
 /// The file the engine writes its count to while preparing.
 pub fn progress_file(root: &Path) -> PathBuf {
-    root.join("cache").join("velox-prepare-progress.txt")
+    root.join("cache").join("fervor-prepare-progress.txt")
 }
 
 fn note_file(root: &Path) -> PathBuf {
-    root.join("cache").join("velox-shaders.txt")
+    root.join("cache").join("fervor-shaders.txt")
 }
 
 /// The engine's count, as `progress_file` holds it.
@@ -91,7 +91,7 @@ impl Progress {
 /// keeps its prepared pipelines when one of them changes (each is in its
 /// runtime-only list or its list of places, `larp-gpu` `pipeline::manifest`),
 /// so turning one on or off does not make the shaders "not prepared" here
-/// either. Only the ones Velox's own notes and tests set.
+/// either. Only the ones Fervor's own notes and tests set.
 const RUNTIME_ONLY: &[&str] = &[
     "LARP_COMMITTED_RT_PLACED_TEST",
     "LARP_OPT_RECORD_PRIORITY",
@@ -230,13 +230,13 @@ mod tests {
 
     #[test]
     fn the_note_follows_the_engine_console_and_switches() {
-        let root = std::env::temp_dir().join(format!("velox-prepare-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fervor-prepare-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("bin")).unwrap();
-        std::fs::write(root.join("bin").join("velox-engine.exe"), b"engine").unwrap();
+        std::fs::write(root.join("bin").join("fervor-engine.exe"), b"engine").unwrap();
         std::fs::write(
-            root.join("bin").join("velox-engine.exe.sha256"),
-            "abc123  velox-engine.exe\n",
+            root.join("bin").join("fervor-engine.exe.sha256"),
+            "abc123  fervor-engine.exe\n",
         )
         .unwrap();
         std::fs::write(

@@ -1,5 +1,5 @@
-//! Velox launcher: set up the PC and the game folder, choose settings, add
-//! mods, and start the game. It lives in the Velox folder, beside `bin\`.
+//! Fervor launcher: set up the PC and the game folder, choose settings, add
+//! mods, and start the game. It lives in the Fervor folder, beside `bin\`.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod builds;
@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The Velox folder: the launcher's own, or its parent when the launcher
+/// The Fervor folder: the launcher's own, or its parent when the launcher
 /// was put in `bin\`.
 fn find_root() -> PathBuf {
     let exe_dir = std::env::current_exe()
@@ -177,7 +177,7 @@ impl App {
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
             );
-            ctx.load_texture("velox-logo", image, egui::TextureOptions::LINEAR)
+            ctx.load_texture("fervor-logo", image, egui::TextureOptions::LINEAR)
         });
         let settings = config::load(&root);
         let mut app = App {
@@ -218,10 +218,13 @@ impl App {
             page_at: Instant::now(),
             root,
         };
-        if !app.root.join("velox.ini").is_file() {
+        if !app.root.join("fervor.ini").is_file() {
             // Keep what an older folder's options.ini and user.env said.
             app.save();
-            if app.root.join("options.ini").is_file() {
+            if app.root.join(config::VELOX_SETTINGS).is_file() {
+                app.note = "Your settings were brought over from velox.ini (Velox is Fervor's earlier name)."
+                    .to_owned();
+            } else if app.root.join("options.ini").is_file() {
                 app.note =
                     "Your settings were brought over from options.ini and user.env.".to_owned();
             }
@@ -340,7 +343,7 @@ impl App {
         self.saved = self.settings.clone();
         self.note = match config::save(&self.root, &self.settings) {
             Ok(()) => "Settings saved.".to_owned(),
-            Err(e) => format!("Could not save velox.ini: {e}"),
+            Err(e) => format!("Could not save fervor.ini: {e}"),
         };
     }
 
@@ -499,7 +502,7 @@ impl App {
                 ui.image((logo.id(), egui::vec2(30.0, 30.0)));
             }
             ui.label(
-                RichText::new("VELOX")
+                RichText::new("FERVOR")
                     .font(egui::FontId::new(21.0, look::bold()))
                     .color(TEXT),
             );
@@ -611,7 +614,7 @@ impl App {
         }
     }
 
-    /// The bar along the bottom: what Velox is doing, the last message,
+    /// The bar along the bottom: what Fervor is doing, the last message,
     /// and the launcher's and engine's versions.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         let job = self
@@ -642,7 +645,7 @@ impl App {
         };
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut versions = format!("Velox {VERSION}");
+                let mut versions = format!("Fervor {VERSION}");
                 if let Some(engine) = &self.installed {
                     versions.push_str(&format!(
                         "  ·  engine {}",
@@ -937,7 +940,7 @@ impl App {
                 if ui.button("Open the logs folder").clicked() {
                     let _ = launch::open(&self.root.join("logs"));
                 }
-                if ui.button("Open the Velox folder").clicked() {
+                if ui.button("Open the Fervor folder").clicked() {
                     let _ = launch::open(&self.root);
                 }
             });
@@ -1080,7 +1083,7 @@ impl App {
         look::title(
             ui,
             "PC check",
-            "What this PC is, and the settings Velox recommends for it before you start the game.",
+            "What this PC is, and the settings Fervor recommends for it before you start the game.",
         );
         let detected = self.detected_pc();
         let busy = self.engine_busy();
@@ -1271,7 +1274,7 @@ impl App {
     }
 
     /// Writes the ticked recommended settings that differ: the launcher's
-    /// to `velox.ini`, the game's to its `settings.ini`.
+    /// to `fervor.ini`, the game's to its `settings.ini`.
     fn apply_picks(&mut self, rows: &[pc::Row]) {
         let chosen: Vec<&pc::Row> = rows
             .iter()
@@ -1293,7 +1296,7 @@ impl App {
         }
         let mut problems = Vec::new();
         if let Err(e) = config::save(&self.root, &self.settings) {
-            problems.push(format!("velox.ini: {e}"));
+            problems.push(format!("fervor.ini: {e}"));
         } else {
             self.saved = self.settings.clone();
         }
@@ -1711,7 +1714,7 @@ impl App {
         look::row(
             ui,
             "Discord status",
-            "Shows \"Playing Velox\" on your Discord profile, with the console, the frame rate and the time played. Discord must be open on this PC.",
+            "Shows \"Playing Fervor\" on your Discord profile, with the console, the frame rate and the time played. Discord must be open on this PC.",
             |ui| look::switch(ui, &mut s.discord),
         );
         look::row(
@@ -1754,7 +1757,7 @@ impl App {
         look::title(
             ui,
             "Mods",
-            "Velox comes without mods. Download the mods you want yourself, then add them here.",
+            "Fervor comes without mods. Download the mods you want yourself, then add them here.",
         );
         let running = self.engine_busy();
         look::card(ui, |ui| {
@@ -1775,7 +1778,7 @@ impl App {
                 self.settings.mods = load;
                 self.saved.mods = load;
                 if let Err(e) = config::save(&self.root, &self.saved) {
-                    self.note = format!("Could not save velox.ini: {e}");
+                    self.note = format!("Could not save fervor.ini: {e}");
                 } else {
                     self.note = if load {
                         "Mods load at the next start.".to_owned()
@@ -1977,9 +1980,9 @@ impl App {
             look::section(ui, "2. Graphics card");
             ui.horizontal(|ui| {
                 if self.gpu_pref {
-                    look::chip(ui, GOOD, "Velox runs on the high-performance GPU");
+                    look::chip(ui, GOOD, "Fervor runs on the high-performance GPU");
                 } else {
-                    ui.label("Laptops: make Windows run Velox on the NVIDIA card.");
+                    ui.label("Laptops: make Windows run Fervor on the NVIDIA card.");
                     if ui
                         .add_enabled(engine.is_some(), egui::Button::new("Set high performance"))
                         .clicked()
@@ -1987,7 +1990,7 @@ impl App {
                     {
                         self.note = match setup::set_gpu_preference(e) {
                             Ok(()) => {
-                                "Windows now runs Velox on the high-performance GPU.".to_owned()
+                                "Windows now runs Fervor on the high-performance GPU.".to_owned()
                             }
                             Err(err) => err,
                         };
@@ -2037,7 +2040,7 @@ impl App {
                         .color(WEAK),
                 );
             });
-            if ui.button("Put a Velox shortcut on the desktop").clicked() {
+            if ui.button("Put a Fervor shortcut on the desktop").clicked() {
                 self.note = match std::env::current_exe()
                     .map_err(|e| e.to_string())
                     .and_then(|exe| setup::desktop_shortcut(&exe, &self.root))
@@ -2065,7 +2068,7 @@ impl App {
         look::card(ui, |ui| {
             look::section(ui, "Frame generation on RTX 20 and 30 cards");
             ui.label(
-                "DLSS frame generation is made for RTX 40 and 50 cards. MFG Unlocker, with NVIDIA's Streamline, can bring it to RTX 20 and 30 cards (experimental). Velox's own generator, MVFG (F10 > Frame generator), works on any card without it.",
+                "DLSS frame generation is made for RTX 40 and 50 cards. MFG Unlocker, with NVIDIA's Streamline, can bring it to RTX 20 and 30 cards (experimental). Fervor's own generator, MVFG (F10 > Frame generator), works on any card without it.",
             );
             if newer {
                 ui.colored_label(
@@ -2258,7 +2261,7 @@ impl App {
             look::card(ui, |ui| {
                 look::section(ui, "Older files");
                 ui.label(format!(
-                    "{} files from the package Velox started from are still here (old start scripts, the old engine name). \
+                    "{} files from the packages Fervor started from are still here (old start scripts, Velox's launcher, engine and settings). \
                      The launcher replaces them.",
                     older.len()
                 ));
@@ -2278,7 +2281,7 @@ impl App {
     }
 
     fn about_tab(&mut self, ui: &mut egui::Ui) {
-        look::title(ui, &format!("Velox {VERSION}"), "");
+        look::title(ui, &format!("Fervor {VERSION}"), "");
         look::card(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(logo) = &self.logo {
@@ -2291,18 +2294,18 @@ impl App {
                     );
                     ui.add_space(6.0);
                     ui.hyperlink_to(
-                        "Source code and credits: github.com/fourgdata/velox",
-                        "https://github.com/fourgdata/velox",
+                        "Source code and credits: github.com/fervor-dev/fervor",
+                        "https://github.com/fervor-dev/fervor",
                     );
                 });
             });
         });
         look::card(ui, |ui| {
             look::section(ui, "License");
-            ui.label("Velox is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or later. It comes with ABSOLUTELY NO WARRANTY.");
+            ui.label("Fervor is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or later. It comes with ABSOLUTELY NO WARRANTY.");
         });
         ui.label(
-            RichText::new(format!("Velox folder: {}", self.root.display()))
+            RichText::new(format!("Fervor folder: {}", self.root.display()))
                 .small()
                 .color(WEAK),
         );
@@ -2464,7 +2467,7 @@ impl eframe::App for App {
             let screen = ctx.content_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                egui::Id::unique("velox-drop"),
+                egui::Id::unique("fervor-drop"),
             ));
             painter.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(200));
             painter.text(
@@ -2481,7 +2484,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let root = find_root();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Velox")
+        .with_title("Fervor")
         .with_inner_size([1120.0, 720.0])
         .with_min_inner_size([1000.0, 540.0])
         .with_drag_and_drop(true);
@@ -2493,7 +2496,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Velox",
+        "Fervor",
         options,
         Box::new(move |cc| Ok(Box::new(App::new(root, &cc.egui_ctx)))),
     )

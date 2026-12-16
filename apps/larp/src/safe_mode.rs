@@ -18,7 +18,7 @@ use std::time::UNIX_EPOCH;
 use crate::Console;
 use crate::fgtools::{OptiScaler, Route};
 
-// Velox: Safe Mode sets no budgets of its own. A stream budget below the
+// Fervor: Safe Mode sets no budgets of its own. A stream budget below the
 // automatic one, or a card budget of 4 GB on an 8 GB card, starves the
 // title's stream pool, and the title then stops on its own streaming
 // deadlock check while it loads (+0x2279daa): a crash that would arm the
@@ -107,7 +107,7 @@ impl Plan {
     /// was, such a start keeps the crash-recovery overrides but leaves three
     /// things as a normal start has them:
     ///
-    /// - The budgets: only those the command line gave (in Velox Safe Mode
+    /// - The budgets: only those the command line gave (in Fervor Safe Mode
     ///   sets none of its own either way). With the stream pool cut to
     ///   2000 MB the title stops itself in its streaming deadlock check (a
     ///   breakpoint, `0x80000003`) when a scripted prestream finds the pool
@@ -1129,7 +1129,7 @@ mod tests {
 
     #[test]
     fn a_crash_marker_start_keeps_the_titles_budgets_unless_strict() {
-        // Safe Mode asked for sets no budgets of its own in Velox.
+        // Safe Mode asked for sets no budgets of its own in Fervor.
         let asked = safe_plan();
         assert_eq!(asked.stream_budget, None);
         assert_eq!(asked.card_budget, None);
@@ -1339,7 +1339,7 @@ mod tests {
         .from_previous_crash(r.safe_asked);
         assert_eq!(env.stream_budget, None);
         assert_eq!(env.card_budget, None);
-        // Velox lowers no budget in Safe Mode, asked for or not, and the
+        // Fervor lowers no budget in Safe Mode, asked for or not, and the
         // banner says so.
         assert!(
             banner(&env).contains("not lowered"),

@@ -1,4 +1,4 @@
-//! The settings menu's new look, Velox's own: the whole picture in dark
+//! The settings menu's new look, Fervor's own: the whole picture in dark
 //! carbon with a red glow at the top left, flat tabs along the top (the one
 //! shown filled red), the rows of the tab on the left (the one picked on a
 //! red band with a red bar at its edge, section names in red) and what the
@@ -1098,14 +1098,14 @@ pub(super) fn show(s: &mut State) -> bool {
 
 type Rgb = (u8, u8, u8);
 
-// Velox's palette: carbon, its corners a red glow (top left) to near black (bottom right),
+// Fervor's palette: carbon, its corners a red glow (top left) to near black (bottom right),
 // and one red for everything picked or shown.
 const CARBON_TL: Rgb = (0x3A, 0x0F, 0x16);
 const CARBON_BL: Rgb = (0x14, 0x14, 0x18);
 const CARBON_TR: Rgb = (0x1E, 0x1E, 0x24);
 const CARBON_BR: Rgb = (0x0B, 0x0B, 0x0D);
 const WHITE: Rgb = (0xFF, 0xFF, 0xFF);
-/// The red of Velox: the tab shown, the row picked, section names, switches on.
+/// The red of Fervor: the tab shown, the row picked, section names, switches on.
 const RED: Rgb = (0xE8, 0x26, 0x33);
 /// Warnings and notes: a lighter red, to read on the carbon.
 const ROSE: Rgb = (0xFF, 0x8A, 0x84);
@@ -2129,7 +2129,7 @@ pub(super) mod tests {
         View {
             layout: ListLayout::new(&lines, 1, 0.0),
             typography: Typography::Default,
-            title: "VELOX SETTINGS".into(),
+            title: "FERVOR SETTINGS".into(),
             playtime: Some("Session 0:15   Total 2:30".into()),
             tabs: (0..7).map(|i| format!("TAB NUMBER {i}")).collect(),
             tab: 5,
@@ -2470,7 +2470,7 @@ pub(super) mod tests {
         let mut v = sample(false);
         (v.tab, v.see) = (0, 80);
         let (w, _, px) = paint(&v, 1920, 1080).expect("painted");
-        // Inside the first tab, left of its name: Velox's red, solid.
+        // Inside the first tab, left of its name: Fervor's red, solid.
         assert_eq!(px[(80 * w + 84) as usize], [RED.0, RED.1, RED.2, 255]);
     }
 

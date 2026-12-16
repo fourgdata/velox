@@ -1513,7 +1513,7 @@ fn rt_post_global() -> Global {
 }
 
 /// True if any half-open VA range `[s, e)` in `a` overlaps any range in `b`.
-// Velox: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
+// Fervor: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
 #[allow(dead_code)]
 fn byte_ranges_overlap(a: &[(u64, u64)], b: &[(u64, u64)]) -> bool {
     a.iter().any(|&(s1, e1)| b.iter().any(|&(s2, e2)| s1 < e2 && s2 < e1))
@@ -1575,7 +1575,7 @@ impl PendingBarriers {
 /// Returns `true` if a prior pure-BLAS batch is already in flight on `list` with
 /// no intervening work, no pending title barriers, and disjoint VA ranges so both
 /// BLAS batches can overlap on RT cores. Otherwise flushes and returns `false`.
-// Velox: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
+// Fervor: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
 #[allow(dead_code)]
 pub(crate) fn prepare_blas_batch(list: &HostList, ranges: &[(u64, u64)]) -> bool {
     if list.has_deferred_gfx.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1597,7 +1597,7 @@ pub(crate) fn prepare_blas_batch(list: &HostList, ranges: &[(u64, u64)]) -> bool
 
 /// (Loom C50A) Defers the post-build RT barrier after a pure-BLAS batch until the
 /// next TLAS build, compute dispatch, draw, copy, conflicting BLAS, or `Close()`.
-// Velox: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
+// Fervor: the parallel-BLAS half of LarpCity #6316 (rt.rs) is not taken, so nothing calls this yet.
 #[allow(dead_code)]
 pub(crate) fn defer_rt_post_barrier(list: &HostList, ranges: &[(u64, u64)]) {
     let mut p = list.pending_barriers.lock().unwrap_or_else(|e| e.into_inner());

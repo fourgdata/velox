@@ -1948,9 +1948,9 @@ fn sweep() {
         return;
     }
     crate::pipeline::save_lists_soon();
-    // Velox: the NVIDIA shader cache's views out of the working set.
+    // Fervor: the NVIDIA shader cache's views out of the working set.
     crate::drivercache::start();
-    // Velox: the game on the player's Discord profile.
+    // Fervor: the game on the player's Discord profile.
     crate::discord::start();
     crate::shadow::let_go_idle();
     let finished = finished();
@@ -4826,7 +4826,7 @@ fn create() -> windows::core::Result<Host> {
         if crate::slfg::backend_streamline() {
             crate::slfg::init();
         }
-        tracing::info!(build = build_name(), "Velox build {}", build_name());
+        tracing::info!(build = build_name(), "Fervor build {}", build_name());
         let native = !on_wine();
         // Under Wine, vkd3d-proton's dxil-spirv reads the translated code: one
         // return block, as DXC writes it (a loop with a returning exit plus
@@ -18937,7 +18937,7 @@ impl Meter {
             self.caption = Some(buffer);
         }
         let Some(caption) = &self.caption else { return };
-        let text = format!(" | Velox {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
+        let text = format!(" | Fervor {} {fps:.0} fps {ms:.1} ms/frame {draws:.0} draws/frame", build_name());
         let mut text: Vec<u16> = caption.iter().copied().chain(text.encode_utf16()).collect();
         text.push(0);
         // Setting the text waits for the window's thread (a title thread,

@@ -3061,7 +3061,7 @@ const BAR_SWEEP_MS: u64 = 1600;
 const BAR_BEAT_MS: u64 = 900;
 /// The pieces the bar's filled part is drawn in, for its shading.
 const BAR_PIECES: u64 = 128;
-/// Velox's red, from the bar's start to its head, the light that sweeps
+/// Fervor's red, from the bar's start to its head, the light that sweeps
 /// along it, and the head's colour at the top of its beat.
 const BAR_FROM: [u8; 3] = [120, 16, 26];
 const BAR_TO: [u8; 3] = [232, 38, 51];
@@ -3076,7 +3076,7 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 
 /// The progress bar's parts ([`crate::overlay::Band::Meter`]) `since` the
 /// panel began to show: its filled part, `filled` 65,535ths of the track,
-/// in Velox's red, darker at the start; a light sweeping along it once in
+/// in Fervor's red, darker at the start; a light sweeping along it once in
 /// [`BAR_SWEEP_MS`]; and its head beating once in [`BAR_BEAT_MS`]. The
 /// parts' lengths add up to `filled`.
 fn bar_parts(filled: u16, since: Duration) -> Vec<(u16, [u8; 3])> {
@@ -4692,7 +4692,7 @@ const PRELOAD_FLUSH_S: u64 = 120;
 
 /// `LARP_PRELOAD_PROGRESS`: in a preload run, a file that the progress
 /// thread keeps the count of the run in, for a launcher to show it (the
-/// Velox launcher's Prepare shaders): one line, `made of shaders_made
+/// Fervor launcher's Prepare shaders): one line, `made of shaders_made
 /// shaders_of`, then `saving` once all are made. `None` outside a preload
 /// run or without the variable.
 fn preload_progress_file() -> Option<&'static std::path::Path> {

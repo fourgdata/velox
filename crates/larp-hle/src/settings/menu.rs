@@ -1091,9 +1091,9 @@ const PAGE_NAMES: [&str; 3] = [
 ];
 
 fn title_row(page: usize) -> Row {
-    // Velox's name in its red before the menu's.
+    // Fervor's name in its red before the menu's.
     let mut title = vec![
-        span(1, "VELOX", Tone::Rgb([232, 38, 51])),
+        span(1, "FERVOR", Tone::Rgb([232, 38, 51])),
         span(8, larp_core::i18n::text("menu.title"), Tone::Heading),
     ];
     let page_names = PAGE_NAMES.map(larp_core::i18n::text);

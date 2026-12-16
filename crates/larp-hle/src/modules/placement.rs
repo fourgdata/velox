@@ -58,7 +58,7 @@
 //!   a core of its own gets no placement.
 //! - `free`: nothing is bound and no mask is passed on.
 //!
-//! Velox adds two things. In `fast` and `ccd` on a hybrid CPU, storage
+//! Fervor adds two things. In `fast` and `ccd` on a hybrid CPU, storage
 //! decompression workers move to the efficiency cores
 //! ([`move_to_efficiency_cores`]; `LARP_BG_ECORES=0` keeps them where they
 //! were). And the title's threads treat denormal floats as zero
@@ -222,7 +222,7 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64, one_domain: bool) -> u64
 
 struct Placement {
     title: u64,
-    // Velox: every core of the fastest class, for the spare cores background work goes to.
+    // Fervor: every core of the fastest class, for the spare cores background work goes to.
     fast: u64,
     // One sibling per physical core on the larger-L3 X3D domain, then the smaller-L3 domain.
     preload_large: u64,

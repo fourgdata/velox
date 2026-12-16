@@ -770,6 +770,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fervor"
+version = "0.8.0"
+dependencies = [
+ "eframe",
+ "png",
+ "rfd",
+ "serde_json",
+ "sha2",
+ "winresource",
+ "zip",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2807,19 +2820,6 @@ dependencies = [
  "glifo",
  "hashbrown",
  "vello_common",
-]
-
-[[package]]
-name = "velox"
-version = "0.7.1"
-dependencies = [
- "eframe",
- "png",
- "rfd",
- "serde_json",
- "sha2",
- "winresource",
- "zip",
 ]
 
 [[package]]

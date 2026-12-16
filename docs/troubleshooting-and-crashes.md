@@ -33,7 +33,7 @@ Use Safe Mode for a title that crashes or hangs at startup, in the menu, or soon
 | `LARP_DISPLAY_MODE=windowed` | A normal window instead of borderless or fullscreen. |
 | `LARP_PIPELINE_CACHE_DIR=<cache>\safe-pipelines` | A separate pipeline cache. A stale or corrupt normal `cache\pipelines` is not read, and the normal one is not changed. |
 
-When the command line does not give one, Safe Mode also uses **Series S**. In Velox it sets no stream or card budget of its own: budgets below the run's own starve the title's stream pool on an 8 GB card, and the title then stops on its streaming deadlock check while it loads. Budgets and a console passed on the command line are kept.
+When the command line does not give one, Safe Mode also uses **Series S**. In Fervor it sets no stream or card budget of its own: budgets below the run's own starve the title's stream pool on an 8 GB card, and the title then stops on its streaming deadlock check while it loads. Budgets and a console passed on the command line are kept.
 
 `--safe-strict` (`LARP_SAFE_STRICT=1`) adds:
 
