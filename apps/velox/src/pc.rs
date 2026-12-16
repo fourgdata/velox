@@ -61,15 +61,23 @@ impl Pc {
         self.vendor == Vendor::Nvidia && self.gpu.to_ascii_uppercase().contains("RTX")
     }
 
-    /// An RTX 40 or 50 card (frame generation on the card itself).
-    fn rtx_40_or_50(&self) -> bool {
+    /// An RTX card whose model number starts with one of `series`.
+    fn rtx_series(&self, series: [char; 2]) -> bool {
         let name = self.gpu.to_ascii_uppercase();
         self.rtx()
             && name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
-                w.len() == 4
-                    && (w.starts_with('4') || w.starts_with('5'))
-                    && w.chars().all(|c| c.is_ascii_digit())
+                w.len() == 4 && w.starts_with(series) && w.chars().all(|c| c.is_ascii_digit())
             })
+    }
+
+    /// An RTX 40 or 50 card (frame generation on the card itself).
+    pub fn rtx_40_or_50(&self) -> bool {
+        self.rtx_series(['4', '5'])
+    }
+
+    /// An RTX 20 or 30 card: no DLSS frame generation of its own.
+    pub fn rtx_20_or_30(&self) -> bool {
+        self.rtx_series(['2', '3'])
     }
 
     pub fn laptop(&self) -> bool {
@@ -494,6 +502,12 @@ pub fn advice(pc: &Pc, gpu_preference_set: bool) -> Vec<String> {
             _ => {}
         }
     }
+    if pc.rtx_20_or_30() {
+        out.push(
+            "DLSS frame generation is for RTX 40 and 50 cards. On this card pick MVFG as the frame generator (F10), or try MFG Unlocker from the Setup tab."
+                .to_owned(),
+        );
+    }
     if pc.rtx_40_or_50() && pc.gpu_scheduling == Some(false) {
         out.push(
             "Hardware-accelerated GPU scheduling is off in Windows: DLSS frame generation needs it. Turn it on (Settings > System > Display > Graphics > Change default graphics settings), then restart the PC."
@@ -657,6 +671,19 @@ settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
         assert_eq!(pc.heap, Heap::Mb(1024));
         assert_eq!(pc.gpu_scheduling, Some(true));
         assert!(pc.rtx() && pc.rtx_40_or_50() && pc.laptop() && pc.intel_cpu());
+        assert!(!pc.rtx_20_or_30());
+        for (gpu, older) in [
+            ("NVIDIA GeForce RTX 2070 SUPER", true),
+            ("NVIDIA GeForce RTX 3080 Ti Laptop GPU", true),
+            ("NVIDIA GeForce RTX 4060", false),
+            ("NVIDIA GeForce GTX 1080", false),
+        ] {
+            let card = Pc {
+                gpu: gpu.to_owned(),
+                ..pc.clone()
+            };
+            assert_eq!(card.rtx_20_or_30(), older, "{gpu}");
+        }
         let none = parse("noise\nmore noise\n");
         assert_eq!(none.gpu, "");
         assert_eq!(none.heap, Heap::Unknown);
@@ -759,12 +786,13 @@ settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
                 .iter()
                 .any(|t| t.contains("GPU scheduling is off"))
         );
+        assert!(!advice(&pc, true).iter().any(|t| t.contains("MVFG")));
         // Frame generation is not on older cards, so the setting does not matter there.
         pc.gpu = "NVIDIA GeForce RTX 3060".to_owned();
-        assert!(
-            !advice(&pc, true)
-                .iter()
-                .any(|t| t.contains("GPU scheduling"))
-        );
+        let older = advice(&pc, true);
+        assert!(!older.iter().any(|t| t.contains("GPU scheduling")));
+        assert!(older.iter().any(|t| t.contains("MVFG")));
+        pc.gpu = "NVIDIA GeForce GTX 1660".to_owned();
+        assert!(!advice(&pc, true).iter().any(|t| t.contains("MVFG")));
     }
 }

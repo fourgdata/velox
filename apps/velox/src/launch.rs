@@ -132,6 +132,11 @@ pub fn variables(root: &Path, s: &Settings) -> Vec<(String, Option<String>)> {
         ("LARP_PROMPTS".to_owned(), Some("auto".to_owned())),
         ("LARP_TRAINER".to_owned(), Some("1".to_owned())),
     ];
+    // Streamline from the launcher's RTX 20/30 download (`fgpack`), which the
+    // engine does not look for in the Velox folder by itself.
+    if let Some(dir) = crate::fgpack::streamline_dir(root) {
+        vars.push(("LARP_STREAMLINE_DIR".to_owned(), path(dir)));
+    }
     for (name, value) in VELOX_DEFAULTS {
         vars.push((name.to_owned(), Some(value.to_owned())));
     }

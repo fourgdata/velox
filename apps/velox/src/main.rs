@@ -6,6 +6,7 @@ mod builds;
 mod config;
 mod console;
 mod controls;
+mod fgpack;
 mod game_settings;
 mod launch;
 mod logs;
@@ -2012,6 +2013,8 @@ impl App {
             });
         });
 
+        self.fgpack_card(ui, ctx, busy);
+
         look::card(ui, |ui| {
             look::section(ui, "3. Optional");
             ui.horizontal(|ui| {
@@ -2043,6 +2046,74 @@ impl App {
                     Err(e) => e,
                 };
             }
+        });
+    }
+
+    /// MFG Unlocker and Streamline for RTX 20 and 30 cards (`fgpack`):
+    /// downloaded from their authors on request, never shipped. RTX 40 and
+    /// 50 cards see the card only when the files are there.
+    fn fgpack_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
+        let installed = fgpack::installed(&self.root);
+        let partly = !installed && fgpack::any_installed(&self.root);
+        let card = self.detected_pc().and_then(Result::ok);
+        let newer = card.as_ref().is_some_and(pc::Pc::rtx_40_or_50);
+        let older = card.as_ref().is_some_and(pc::Pc::rtx_20_or_30);
+        if newer && !installed && !partly {
+            return;
+        }
+        let running = self.engine_busy();
+        look::card(ui, |ui| {
+            look::section(ui, "Frame generation on RTX 20 and 30 cards");
+            ui.label(
+                "DLSS frame generation is made for RTX 40 and 50 cards. MFG Unlocker, with NVIDIA's Streamline, can bring it to RTX 20 and 30 cards (experimental). Velox's own generator, MVFG (F10 > Frame generator), works on any card without it.",
+            );
+            if newer {
+                ui.colored_label(
+                    WARN,
+                    "This card does not need it: frame generation is built in. Remove it if DLSS frame generation stopped working.",
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if installed {
+                    look::chip(ui, GOOD, "Installed");
+                } else if partly {
+                    look::chip(ui, WARN, "Partly installed");
+                }
+                if !installed {
+                    let mb: u64 = fgpack::PARTS.iter().map(|p| p.mb).sum();
+                    let label = format!("Download and install (about {mb} MB)");
+                    if ui
+                        .add_enabled(!busy && !running && !newer, look::primary(&label, 15.0))
+                        .clicked()
+                    {
+                        let root = self.root.clone();
+                        self.spawn(ctx, "Downloading...", move |status| {
+                            fgpack::install(&root, status)
+                        });
+                    }
+                }
+                if (installed || partly)
+                    && ui
+                        .add_enabled(!busy && !running, egui::Button::new("Remove"))
+                        .clicked()
+                {
+                    self.note = fgpack::remove(&self.root).unwrap_or_else(|e| e);
+                }
+            });
+            if !older && !newer && !installed {
+                ui.label(
+                    RichText::new("For GeForce RTX 20 and 30 cards only.")
+                        .small()
+                        .color(WEAK),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Downloaded from:").small().color(WEAK));
+                for part in &fgpack::PARTS {
+                    ui.hyperlink_to(RichText::new(part.name).small(), part.home);
+                }
+            });
         });
     }
 

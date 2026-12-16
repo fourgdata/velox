@@ -14,7 +14,11 @@ shaders, when they need it) stays at the top right on every page.
 
   Setup tab     Choose the game folder (the one with game_scarlett_master.exe),
                 set the high-performance GPU (laptops) and the NVIDIA shader
-                heap (asks for administrator once).
+                heap (asks for administrator once). RTX 20 and 30 cards: a
+                button downloads MFG Unlocker and NVIDIA Streamline from their
+                authors for DLSS frame generation (experimental; Velox does
+                not ship them). MVFG, Velox's own frame generator (F10), works
+                on any card without them.
   PC check tab  What this PC is (card, processor, memory, display) and the
                 settings Velox recommends for it, each with its reason:
                 Recommended, or More FPS (costly effects turned down). Switch
