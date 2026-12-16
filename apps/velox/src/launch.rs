@@ -75,6 +75,41 @@ impl Running {
     pub fn log(&self) -> &Path {
         &self.log
     }
+
+    /// Stops the game or the shader run from the launcher. That is not a
+    /// crash, so the crash marker the engine leaves when it is stopped is
+    /// removed: the next start is not in Safe Mode. A run that has already
+    /// ended (a crash) keeps its marker.
+    pub fn stop(&mut self, root: &Path) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+            let _ = fs::remove_file(crash_marker(root));
+        }
+    }
+}
+
+/// The engine's crash marker (`apps/larp` `safe_mode`): written at each start
+/// and removed when the game closes normally. A start that finds it runs in
+/// Safe Mode once: no mods, no frame generation, windowed.
+pub fn crash_marker(root: &Path) -> PathBuf {
+    root.join("cache").join("safe-mode.marker")
+}
+
+/// Whether the next start is in Safe Mode because the last one did not
+/// close normally.
+pub fn safe_mode_next(root: &Path) -> bool {
+    crash_marker(root).is_file()
+}
+
+/// Lets the next start be a normal one after all.
+pub fn skip_safe_mode(root: &Path) -> io::Result<()> {
+    match fs::remove_file(crash_marker(root)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn err_path(log: &Path) -> PathBuf {
@@ -209,4 +244,54 @@ pub fn open(path: &Path) -> io::Result<()> {
     hidden(Command::new("explorer.exe").arg(path))
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("velox-launch-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("cache")).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_crash_marker_means_safe_mode_until_skipped() {
+        let root = temp("marker");
+        assert!(!safe_mode_next(&root));
+        fs::write(crash_marker(&root), "larp-safe-mode-marker=1\n").unwrap();
+        assert!(safe_mode_next(&root));
+        skip_safe_mode(&root).unwrap();
+        assert!(!safe_mode_next(&root));
+        // Nothing to remove is not an error.
+        skip_safe_mode(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Stopping a run from the launcher removes the marker; a run that has
+    /// already ended on its own (a crash) keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_is_not_a_crash() {
+        let root = temp("stop");
+        let log = root.join("play.log");
+        fs::write(crash_marker(&root), "x").unwrap();
+        let mut ended = Running {
+            child: Command::new("true").spawn().unwrap(),
+            log: log.clone(),
+        };
+        let _ = ended.child.wait();
+        ended.stop(&root);
+        assert!(safe_mode_next(&root));
+        let mut running = Running {
+            child: Command::new("sleep").arg("30").spawn().unwrap(),
+            log,
+        };
+        running.stop(&root);
+        assert!(!safe_mode_next(&root));
+        assert!(running.child.try_wait().unwrap().is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

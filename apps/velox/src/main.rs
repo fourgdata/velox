@@ -603,10 +603,10 @@ impl App {
             self.start_prepare();
         }
         if stop_game && let Some(run) = &mut self.game {
-            let _ = run.child.kill();
+            run.stop(&self.root);
         }
         if stop_prepare && let Some(p) = &mut self.preparing {
-            let _ = p.run.child.kill();
+            p.run.stop(&self.root);
         }
     }
 
@@ -863,7 +863,7 @@ impl App {
                         if ui.button("Stop the game").clicked()
                             && let Some(run) = &mut self.game
                         {
-                            let _ = run.child.kill();
+                            run.stop(&self.root);
                         }
                     } else {
                         ui.label(RichText::new("Next start").small().color(WEAK));
@@ -871,6 +871,9 @@ impl App {
                     }
                 });
             });
+            if !running && !busy {
+                self.safe_mode_note(ui);
+            }
             if !ready {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1022,7 +1025,7 @@ impl App {
             self.start_prepare();
         }
         if stop && let Some(p) = &mut self.preparing {
-            let _ = p.run.child.kill();
+            p.run.stop(&self.root);
         }
     }
 
@@ -1725,6 +1728,27 @@ impl App {
         }
     }
 
+    /// Says when the next start is in Safe Mode (the last game did not close
+    /// normally), and lets the player start normally instead.
+    fn safe_mode_note(&mut self, ui: &mut egui::Ui) {
+        if !launch::safe_mode_next(&self.root) {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                WARN,
+                "The game did not close normally last time, so the next start is in Safe Mode: no mods, no frame generation, windowed.",
+            );
+            if ui.button("Start normally").clicked() {
+                self.note = match launch::skip_safe_mode(&self.root) {
+                    Ok(()) => "The next start is a normal one.".to_owned(),
+                    Err(e) => format!("Could not remove the crash marker: {e}"),
+                };
+            }
+        });
+    }
+
     fn mods_tab(&mut self, ui: &mut egui::Ui) {
         look::title(
             ui,
@@ -1734,6 +1758,10 @@ impl App {
         let running = self.engine_busy();
         look::card(ui, |ui| {
             look::section(ui, "Mods folder");
+            if !running && self.settings.mods {
+                self.safe_mode_note(ui);
+                ui.add_space(4.0);
+            }
             let mut load = self.settings.mods;
             if look::row(
                 ui,
@@ -1898,7 +1926,7 @@ impl App {
                 "The game loads every .asi and .dll directly in the mods folder, in name order. Files in subfolders are not loaded.",
                 "Put a mod's settings files (.ini) beside it, as its instructions say.",
                 "With ViceHook in the folder, ViceHook loads the .asi plugins itself.",
-                "After a crash, the next start is in Safe Mode, without mods.",
+                "After a crash, the next start is in Safe Mode, without mods (stopping the game here is not a crash).",
             ] {
                 ui.label(RichText::new(format!("•  {line}")).color(WEAK));
             }
