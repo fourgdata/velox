@@ -14,7 +14,11 @@ shaders, when they need it) stays at the top right on every page.
 
   Setup tab     Choose the game folder (the one with game_scarlett_master.exe),
                 set the high-performance GPU (laptops) and the NVIDIA shader
-                heap (asks for administrator once).
+                heap (asks for administrator once). RTX 20 and 30 cards: a
+                button downloads MFG Unlocker and NVIDIA Streamline from their
+                authors for DLSS frame generation (experimental; Velox does
+                not ship them). MVFG, Velox's own frame generator (F10), works
+                on any card without them.
   PC check tab  What this PC is (card, processor, memory, display) and the
                 settings Velox recommends for it, each with its reason:
                 Recommended, or More FPS (costly effects turned down). Switch
@@ -31,7 +35,11 @@ shaders, when they need it) stays at the top right on every page.
                 game then starts straight away.
   Mods tab      Velox comes without mods: download the ones you want, then add
                 their files or their .zip here (or drop them on the window).
-                Turn each mod on or off, or all of them at once.
+                Turn each mod on or off, or all of them at once. If the game
+                crashed, its next start is in Safe Mode (no mods, no frame
+                generation, windowed); the Play and Mods tabs say so, and
+                "Start normally" skips it. Stopping the game from the
+                launcher is not a crash.
   Builds tab    Check for updates, and switch between the builds you have. A
                 profiling build (for measuring where time goes) is only
                 made when one is needed; releases carry the normal build.

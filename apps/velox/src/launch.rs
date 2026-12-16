@@ -31,16 +31,17 @@ const OLDER_ENGINE_EXE: &str = "larp.exe";
 /// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
 /// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
 /// the threads that record the command lists raised to the title's job
-/// threads' priority (LarpCity #6004); with deferred lists those are the
-/// translating threads. `LARP_DEFER_LISTS`: the title's list calls are
-/// written down and translated by the engine's own threads (LarpCity #6273).
-/// `LARP_SCOPED_COPY_BARRIER`: buffer copies no longer drain render-target
-/// and depth work (LarpCity #6560).
-const VELOX_DEFAULTS: [(&str, &str); 4] = [
+/// threads' priority (LarpCity #6004).
+///
+/// Velox 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
+/// `LARP_SCOPED_COPY_BARRIER` (LarpCity #6560). 0.7.1 leaves both at the
+/// engine's default (off) again: a fresh 0.7.0 install showed a model with a
+/// wrong texture and one with most of its head missing, and these two were
+/// the only default changes in how lists are recorded. `extra.env` can still
+/// turn either on (`=1`).
+const VELOX_DEFAULTS: [(&str, &str); 2] = [
     ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
     ("LARP_OPT_RECORD_PRIORITY", "1"),
-    ("LARP_DEFER_LISTS", "1"),
-    ("LARP_SCOPED_COPY_BARRIER", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
@@ -75,6 +76,41 @@ impl Running {
     pub fn log(&self) -> &Path {
         &self.log
     }
+
+    /// Stops the game or the shader run from the launcher. That is not a
+    /// crash, so the crash marker the engine leaves when it is stopped is
+    /// removed: the next start is not in Safe Mode. A run that has already
+    /// ended (a crash) keeps its marker.
+    pub fn stop(&mut self, root: &Path) {
+        if matches!(self.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        if self.child.kill().is_ok() {
+            let _ = self.child.wait();
+            let _ = fs::remove_file(crash_marker(root));
+        }
+    }
+}
+
+/// The engine's crash marker (`apps/larp` `safe_mode`): written at each start
+/// and removed when the game closes normally. A start that finds it runs in
+/// Safe Mode once: no mods, no frame generation, windowed.
+pub fn crash_marker(root: &Path) -> PathBuf {
+    root.join("cache").join("safe-mode.marker")
+}
+
+/// Whether the next start is in Safe Mode because the last one did not
+/// close normally.
+pub fn safe_mode_next(root: &Path) -> bool {
+    crash_marker(root).is_file()
+}
+
+/// Lets the next start be a normal one after all.
+pub fn skip_safe_mode(root: &Path) -> io::Result<()> {
+    match fs::remove_file(crash_marker(root)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 fn err_path(log: &Path) -> PathBuf {
@@ -97,6 +133,11 @@ pub fn variables(root: &Path, s: &Settings) -> Vec<(String, Option<String>)> {
         ("LARP_PROMPTS".to_owned(), Some("auto".to_owned())),
         ("LARP_TRAINER".to_owned(), Some("1".to_owned())),
     ];
+    // Streamline from the launcher's RTX 20/30 download (`fgpack`), which the
+    // engine does not look for in the Velox folder by itself.
+    if let Some(dir) = crate::fgpack::streamline_dir(root) {
+        vars.push(("LARP_STREAMLINE_DIR".to_owned(), path(dir)));
+    }
     for (name, value) in VELOX_DEFAULTS {
         vars.push((name.to_owned(), Some(value.to_owned())));
     }
@@ -209,4 +250,54 @@ pub fn open(path: &Path) -> io::Result<()> {
     hidden(Command::new("explorer.exe").arg(path))
         .spawn()
         .map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("velox-launch-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("cache")).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_crash_marker_means_safe_mode_until_skipped() {
+        let root = temp("marker");
+        assert!(!safe_mode_next(&root));
+        fs::write(crash_marker(&root), "larp-safe-mode-marker=1\n").unwrap();
+        assert!(safe_mode_next(&root));
+        skip_safe_mode(&root).unwrap();
+        assert!(!safe_mode_next(&root));
+        // Nothing to remove is not an error.
+        skip_safe_mode(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Stopping a run from the launcher removes the marker; a run that has
+    /// already ended on its own (a crash) keeps it.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_is_not_a_crash() {
+        let root = temp("stop");
+        let log = root.join("play.log");
+        fs::write(crash_marker(&root), "x").unwrap();
+        let mut ended = Running {
+            child: Command::new("true").spawn().unwrap(),
+            log: log.clone(),
+        };
+        let _ = ended.child.wait();
+        ended.stop(&root);
+        assert!(safe_mode_next(&root));
+        let mut running = Running {
+            child: Command::new("sleep").arg("30").spawn().unwrap(),
+            log,
+        };
+        running.stop(&root);
+        assert!(!safe_mode_next(&root));
+        assert!(running.child.try_wait().unwrap().is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

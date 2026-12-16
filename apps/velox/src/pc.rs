@@ -46,6 +46,8 @@ pub struct Pc {
     pub display: Option<(u32, u32, u32)>,
     pub hdr: bool,
     pub heap: Heap,
+    /// Windows' Hardware-accelerated GPU scheduling (None: not known).
+    pub gpu_scheduling: Option<bool>,
 }
 
 impl Pc {
@@ -59,15 +61,23 @@ impl Pc {
         self.vendor == Vendor::Nvidia && self.gpu.to_ascii_uppercase().contains("RTX")
     }
 
-    /// An RTX 40 or 50 card (frame generation on the card itself).
-    fn rtx_40_or_50(&self) -> bool {
+    /// An RTX card whose model number starts with one of `series`.
+    fn rtx_series(&self, series: [char; 2]) -> bool {
         let name = self.gpu.to_ascii_uppercase();
         self.rtx()
             && name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| {
-                w.len() == 4
-                    && (w.starts_with('4') || w.starts_with('5'))
-                    && w.chars().all(|c| c.is_ascii_digit())
+                w.len() == 4 && w.starts_with(series) && w.chars().all(|c| c.is_ascii_digit())
             })
+    }
+
+    /// An RTX 40 or 50 card (frame generation on the card itself).
+    pub fn rtx_40_or_50(&self) -> bool {
+        self.rtx_series(['4', '5'])
+    }
+
+    /// An RTX 20 or 30 card: no DLSS frame generation of its own.
+    pub fn rtx_20_or_30(&self) -> bool {
+        self.rtx_series(['2', '3'])
     }
 
     pub fn laptop(&self) -> bool {
@@ -131,6 +141,7 @@ pub fn parse(text: &str) -> Pc {
         display: None,
         hdr: false,
         heap: Heap::Unknown,
+        gpu_scheduling: None,
     };
     for line in text.lines() {
         let Some((name, value)) = line.split_once('\t') else {
@@ -167,6 +178,13 @@ pub fn parse(text: &str) -> Pc {
                 pc.heap = match value {
                     "default" => Heap::Default,
                     v => v.parse().map_or(Heap::Unknown, Heap::Mb),
+                }
+            }
+            "gpu_scheduling" => {
+                pc.gpu_scheduling = match value {
+                    "1" => Some(true),
+                    "0" => Some(false),
+                    _ => None,
                 }
             }
             _ => {}
@@ -484,6 +502,18 @@ pub fn advice(pc: &Pc, gpu_preference_set: bool) -> Vec<String> {
             _ => {}
         }
     }
+    if pc.rtx_20_or_30() {
+        out.push(
+            "DLSS frame generation is for RTX 40 and 50 cards. On this card pick MVFG as the frame generator (F10), or try MFG Unlocker from the Setup tab."
+                .to_owned(),
+        );
+    }
+    if pc.rtx_40_or_50() && pc.gpu_scheduling == Some(false) {
+        out.push(
+            "Hardware-accelerated GPU scheduling is off in Windows: DLSS frame generation needs it. Turn it on (Settings > System > Display > Graphics > Change default graphics settings), then restart the PC."
+                .to_owned(),
+        );
+    }
     if (1..=16).contains(&pc.ram_gb) {
         out.push(format!(
             "{} GB of memory: close browsers and other programs while playing; the game and its shaders need most of it.",
@@ -627,6 +657,7 @@ cpu\tIntel(R) Core(TM) i7-14700HX\n\
 display\t1920x1080 165\n\
 hdr\t0\n\
 heap\t1024\n\
+gpu_scheduling\t1\n\
 settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
 
     #[test]
@@ -638,10 +669,25 @@ settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
         assert_eq!((pc.ram_gb, pc.threads), (32, 28));
         assert_eq!(pc.display, Some((1920, 1080, 165)));
         assert_eq!(pc.heap, Heap::Mb(1024));
+        assert_eq!(pc.gpu_scheduling, Some(true));
         assert!(pc.rtx() && pc.rtx_40_or_50() && pc.laptop() && pc.intel_cpu());
+        assert!(!pc.rtx_20_or_30());
+        for (gpu, older) in [
+            ("NVIDIA GeForce RTX 2070 SUPER", true),
+            ("NVIDIA GeForce RTX 3080 Ti Laptop GPU", true),
+            ("NVIDIA GeForce RTX 4060", false),
+            ("NVIDIA GeForce GTX 1080", false),
+        ] {
+            let card = Pc {
+                gpu: gpu.to_owned(),
+                ..pc.clone()
+            };
+            assert_eq!(card.rtx_20_or_30(), older, "{gpu}");
+        }
         let none = parse("noise\nmore noise\n");
         assert_eq!(none.gpu, "");
         assert_eq!(none.heap, Heap::Unknown);
+        assert_eq!(none.gpu_scheduling, None);
     }
 
     fn find<'a>(p: &'a [Pick], key: &str) -> &'a str {
@@ -731,7 +777,22 @@ settings\tC:\\Velox\\data\\7952987A\\settings.ini\n";
         assert!(a.iter().any(|t| t.contains("plugged in")));
         assert!(a.iter().any(|t| t.contains("Set high performance")));
         assert!(!a.iter().any(|t| t.contains("shader heap")));
+        assert!(!a.iter().any(|t| t.contains("GPU scheduling")));
         pc.heap = Heap::Default;
         assert!(advice(&pc, true).iter().any(|t| t.contains("1024 MB")));
+        pc.gpu_scheduling = Some(false);
+        assert!(
+            advice(&pc, true)
+                .iter()
+                .any(|t| t.contains("GPU scheduling is off"))
+        );
+        assert!(!advice(&pc, true).iter().any(|t| t.contains("MVFG")));
+        // Frame generation is not on older cards, so the setting does not matter there.
+        pc.gpu = "NVIDIA GeForce RTX 3060".to_owned();
+        let older = advice(&pc, true);
+        assert!(!older.iter().any(|t| t.contains("GPU scheduling")));
+        assert!(older.iter().any(|t| t.contains("MVFG")));
+        pc.gpu = "NVIDIA GeForce GTX 1660".to_owned();
+        assert!(!advice(&pc, true).iter().any(|t| t.contains("MVFG")));
     }
 }

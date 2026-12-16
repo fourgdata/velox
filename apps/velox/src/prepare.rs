@@ -87,9 +87,54 @@ impl Progress {
     }
 }
 
+/// `extra.env` switches that change no shader and no pipeline: the engine
+/// keeps its prepared pipelines when one of them changes (each is in its
+/// runtime-only list or its list of places, `larp-gpu` `pipeline::manifest`),
+/// so turning one on or off does not make the shaders "not prepared" here
+/// either. Only the ones Velox's own notes and tests set.
+const RUNTIME_ONLY: &[&str] = &[
+    "LARP_COMMITTED_RT_PLACED_TEST",
+    "LARP_OPT_RECORD_PRIORITY",
+    "LARP_DEFER_LISTS",
+    "LARP_SCOPED_COPY_BARRIER",
+    "LARP_BARRIER_COALESCE",
+    "LARP_DEEP_BARRIERS",
+    "LARP_SYNC_AFTER_COMPUTE",
+    "LARP_COPY_BATCH_BARRIERS",
+    "LARP_OPT_RTV_DEDUP",
+    "LARP_KEPT_MIPS_MB",
+    "LARP_SUBRENDER_WORKERS",
+    "LARP_LOG",
+    "LARP_CARD_TIMES",
+    "LARP_FG_MIDFRAME",
+    "LARP_EVEN_PACING",
+    "LARP_VIEW_AGE",
+    "LARP_DSP_REVERB",
+    "LARP_SKIP_INTRO",
+    "LARP_SKIP_BINK",
+    "LARP_PERF_OVERLAY",
+    "LARP_CONTROLS",
+    "LARP_PROMPTS",
+    "LARP_MOUSE_CAMERA",
+    "LARP_HUD_LOG",
+    "LARP_PUZZLE_HUD",
+    "LARP_STICK_PUZZLE",
+    "LARP_DLSS_PATH",
+];
+
+/// Whether an `extra.env` line can change what the shaders are built for.
+fn changes_shaders(line: &str) -> bool {
+    let line = line.to_ascii_uppercase();
+    let name = line.split('=').next().unwrap_or("").trim();
+    name.starts_with("LARP_")
+        && !RUNTIME_ONLY.contains(&name)
+        && !name.starts_with("LARP_LOG_")
+        && !name.starts_with("LARP_PRELOAD_")
+}
+
 /// What the shaders are built for: the engine (its checksum file, else its
 /// size and time), the console, the output size and every `LARP_` line of
-/// `extra.env` (a switch there can change the translation).
+/// `extra.env` that can change the translation or a pipeline.
 pub fn fingerprint(root: &Path, s: &Settings) -> String {
     let bin = root.join("bin");
     let engine = crate::launch::engine(root);
@@ -118,7 +163,7 @@ pub fn fingerprint(root: &Path, s: &Settings) -> String {
     let mut switches: Vec<String> = extra
         .lines()
         .map(str::trim)
-        .filter(|l| l.to_ascii_uppercase().starts_with("LARP_"))
+        .filter(|l| changes_shaders(l))
         .map(|l| l.replace(' ', ""))
         .collect();
     switches.sort();
@@ -196,13 +241,13 @@ mod tests {
         .unwrap();
         std::fs::write(
             root.join("extra.env"),
-            "# note\r\nLARP_PROMOTE_TABLE_CBV=1\r\nLARP_HUD_LOG = 1\r\n",
+            "# note\r\nLARP_PROMOTE_TABLE_CBV=1\r\nLARP_HUD_LOG = 1\r\nLARP_HOST_FLOAT = 1\r\n",
         )
         .unwrap();
         let s = Settings::default();
         let print = fingerprint(&root, &s);
         assert!(print.contains("engine=abc123\n"));
-        assert!(print.contains("extra=LARP_HUD_LOG=1;LARP_PROMOTE_TABLE_CBV=1\n"));
+        assert!(print.contains("extra=LARP_HOST_FLOAT=1;LARP_PROMOTE_TABLE_CBV=1\n"));
         assert!(!ready(&root, &print));
         mark_ready(&root, &print);
         assert!(ready(&root, &print));
@@ -211,9 +256,33 @@ mod tests {
             ..Settings::default()
         };
         assert!(!ready(&root, &fingerprint(&root, &x)));
+        // A runtime switch keeps the shaders prepared; a translation switch does not.
+        std::fs::write(
+            root.join("extra.env"),
+            "LARP_PROMOTE_TABLE_CBV=1\r\nLARP_HOST_FLOAT=1\r\nLARP_DEFER_LISTS=0\r\nlarp_scoped_copy_barrier=0\r\nLARP_LOG_FILE=x\r\n",
+        )
+        .unwrap();
+        assert!(ready(&root, &fingerprint(&root, &s)));
         std::fs::write(root.join("extra.env"), "LARP_PROMOTE_TABLE_CBV=0\r\n").unwrap();
         assert!(!ready(&root, &fingerprint(&root, &s)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every switch the launcher leaves out is one the engine leaves out of
+    /// its pipelines' identity too.
+    #[test]
+    fn the_runtime_switches_are_the_engines() {
+        let manifest = include_str!("../../../crates/larp-gpu/src/pipeline/manifest.rs");
+        let list = |start: &str| {
+            let at = manifest.find(start).expect(start);
+            let end = manifest[at..].find("];").expect("end of list");
+            &manifest[at..at + end]
+        };
+        let engine = [list("const RUNTIME_ONLY: &[&str]"), list("const PLACES:")];
+        for name in RUNTIME_ONLY {
+            let quoted = format!("\"{name}\",");
+            assert!(engine.iter().any(|l| l.contains(&quoted)), "{name}");
+        }
     }
 
     #[test]

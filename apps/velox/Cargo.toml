@@ -1,7 +1,7 @@
 [package]
 name = "velox"
 description = "Velox launcher: set up, configure and start the game with larp.exe."
-version = "0.7.0"
+version = "0.7.1"
 edition.workspace = true
 rust-version = "1.95"
 license.workspace = true

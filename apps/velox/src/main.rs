@@ -6,6 +6,7 @@ mod builds;
 mod config;
 mod console;
 mod controls;
+mod fgpack;
 mod game_settings;
 mod launch;
 mod logs;
@@ -603,10 +604,10 @@ impl App {
             self.start_prepare();
         }
         if stop_game && let Some(run) = &mut self.game {
-            let _ = run.child.kill();
+            run.stop(&self.root);
         }
         if stop_prepare && let Some(p) = &mut self.preparing {
-            let _ = p.run.child.kill();
+            p.run.stop(&self.root);
         }
     }
 
@@ -863,7 +864,7 @@ impl App {
                         if ui.button("Stop the game").clicked()
                             && let Some(run) = &mut self.game
                         {
-                            let _ = run.child.kill();
+                            run.stop(&self.root);
                         }
                     } else {
                         ui.label(RichText::new("Next start").small().color(WEAK));
@@ -871,6 +872,9 @@ impl App {
                     }
                 });
             });
+            if !running && !busy {
+                self.safe_mode_note(ui);
+            }
             if !ready {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1022,7 +1026,7 @@ impl App {
             self.start_prepare();
         }
         if stop && let Some(p) = &mut self.preparing {
-            let _ = p.run.child.kill();
+            p.run.stop(&self.root);
         }
     }
 
@@ -1725,6 +1729,27 @@ impl App {
         }
     }
 
+    /// Says when the next start is in Safe Mode (the last game did not close
+    /// normally), and lets the player start normally instead.
+    fn safe_mode_note(&mut self, ui: &mut egui::Ui) {
+        if !launch::safe_mode_next(&self.root) {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(
+                WARN,
+                "The game did not close normally last time, so the next start is in Safe Mode: no mods, no frame generation, windowed.",
+            );
+            if ui.button("Start normally").clicked() {
+                self.note = match launch::skip_safe_mode(&self.root) {
+                    Ok(()) => "The next start is a normal one.".to_owned(),
+                    Err(e) => format!("Could not remove the crash marker: {e}"),
+                };
+            }
+        });
+    }
+
     fn mods_tab(&mut self, ui: &mut egui::Ui) {
         look::title(
             ui,
@@ -1734,6 +1759,10 @@ impl App {
         let running = self.engine_busy();
         look::card(ui, |ui| {
             look::section(ui, "Mods folder");
+            if !running && self.settings.mods {
+                self.safe_mode_note(ui);
+                ui.add_space(4.0);
+            }
             let mut load = self.settings.mods;
             if look::row(
                 ui,
@@ -1898,7 +1927,7 @@ impl App {
                 "The game loads every .asi and .dll directly in the mods folder, in name order. Files in subfolders are not loaded.",
                 "Put a mod's settings files (.ini) beside it, as its instructions say.",
                 "With ViceHook in the folder, ViceHook loads the .asi plugins itself.",
-                "After a crash, the next start is in Safe Mode, without mods.",
+                "After a crash, the next start is in Safe Mode, without mods (stopping the game here is not a crash).",
             ] {
                 ui.label(RichText::new(format!("•  {line}")).color(WEAK));
             }
@@ -1984,6 +2013,8 @@ impl App {
             });
         });
 
+        self.fgpack_card(ui, ctx, busy);
+
         look::card(ui, |ui| {
             look::section(ui, "3. Optional");
             ui.horizontal(|ui| {
@@ -2015,6 +2046,74 @@ impl App {
                     Err(e) => e,
                 };
             }
+        });
+    }
+
+    /// MFG Unlocker and Streamline for RTX 20 and 30 cards (`fgpack`):
+    /// downloaded from their authors on request, never shipped. RTX 40 and
+    /// 50 cards see the card only when the files are there.
+    fn fgpack_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
+        let installed = fgpack::installed(&self.root);
+        let partly = !installed && fgpack::any_installed(&self.root);
+        let card = self.detected_pc().and_then(Result::ok);
+        let newer = card.as_ref().is_some_and(pc::Pc::rtx_40_or_50);
+        let older = card.as_ref().is_some_and(pc::Pc::rtx_20_or_30);
+        if newer && !installed && !partly {
+            return;
+        }
+        let running = self.engine_busy();
+        look::card(ui, |ui| {
+            look::section(ui, "Frame generation on RTX 20 and 30 cards");
+            ui.label(
+                "DLSS frame generation is made for RTX 40 and 50 cards. MFG Unlocker, with NVIDIA's Streamline, can bring it to RTX 20 and 30 cards (experimental). Velox's own generator, MVFG (F10 > Frame generator), works on any card without it.",
+            );
+            if newer {
+                ui.colored_label(
+                    WARN,
+                    "This card does not need it: frame generation is built in. Remove it if DLSS frame generation stopped working.",
+                );
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if installed {
+                    look::chip(ui, GOOD, "Installed");
+                } else if partly {
+                    look::chip(ui, WARN, "Partly installed");
+                }
+                if !installed {
+                    let mb: u64 = fgpack::PARTS.iter().map(|p| p.mb).sum();
+                    let label = format!("Download and install (about {mb} MB)");
+                    if ui
+                        .add_enabled(!busy && !running && !newer, look::primary(&label, 15.0))
+                        .clicked()
+                    {
+                        let root = self.root.clone();
+                        self.spawn(ctx, "Downloading...", move |status| {
+                            fgpack::install(&root, status)
+                        });
+                    }
+                }
+                if (installed || partly)
+                    && ui
+                        .add_enabled(!busy && !running, egui::Button::new("Remove"))
+                        .clicked()
+                {
+                    self.note = fgpack::remove(&self.root).unwrap_or_else(|e| e);
+                }
+            });
+            if !older && !newer && !installed {
+                ui.label(
+                    RichText::new("For GeForce RTX 20 and 30 cards only.")
+                        .small()
+                        .color(WEAK),
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Downloaded from:").small().color(WEAK));
+                for part in &fgpack::PARTS {
+                    ui.hyperlink_to(RichText::new(part.name).small(), part.home);
+                }
+            });
         });
     }
 

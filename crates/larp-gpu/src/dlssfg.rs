@@ -490,8 +490,9 @@ fn available_dlss() -> Result<u32, String> {
     }
     if available != Some(1) {
         return Err(format!(
-            "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {}; the model nvngx_dlssg.dll is looked for in {})",
+            "{} (FrameGeneration.Available {available:?}, FeatureInitResult {}; the model \
+             nvngx_dlssg.dll is looked for in {})",
+            unavailable_reason(crate::tdr::gpu_scheduling(), crate::mfg::arch()),
             init_result_text(init_result),
             models_place(crate::dlss::model_folder().is_some())
         ));
@@ -501,6 +502,27 @@ fn available_dlss() -> Result<u32, String> {
     }
     crate::mfg::try_unlock_loaded_providers();
     Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
+}
+
+/// Why NGX has no frame generation, as a player can act on it: NGX's own
+/// result (often "UnableToInitializeFeature") does not say. `scheduling` is
+/// Windows' Hardware-accelerated GPU scheduling (`crate::tdr::gpu_scheduling`),
+/// which DLSS frame generation needs on; `arch` is the card's family
+/// (`crate::mfg::arch`): DLSS frame generation is on RTX 40 and 50 cards only,
+/// and MVFG makes frames on any card.
+fn unavailable_reason(scheduling: Option<bool>, arch: crate::mfg::Arch) -> &'static str {
+    use crate::mfg::Arch;
+    if scheduling == Some(false) {
+        "frame generation is not available: Windows' Hardware-accelerated GPU scheduling is off, \
+         and DLSS frame generation needs it (Settings > System > Display > Graphics > Change \
+         default graphics settings, then restart the PC)"
+    } else if !matches!(arch, Arch::Ada | Arch::Blackwell) {
+        "frame generation is not available: DLSS frame generation needs a GeForce RTX 40 or 50 \
+         card. Pick MVFG instead (F10 > Frame generator; any card, up to 6x)"
+    } else {
+        "frame generation is not available: DLSS frame generation needs Windows' \
+         Hardware-accelerated GPU scheduling on and a recent driver"
+    }
 }
 
 /// Where NGX looks for the model `nvngx_dlssg.dll`, as a message says it:
@@ -766,7 +788,7 @@ mod dlssg_version_tests {
     use super::{
         LoadedDll, NO_UPSCALER, VersionMismatchCheck, count_note, dlssg_version,
         dlssg_version_said, file_version, format_version, models_place, no_upscaler,
-        version_mismatch, version_mismatch_warning,
+        unavailable_reason, version_mismatch, version_mismatch_warning,
     };
 
     /// A `VS_FIXEDFILEINFO` up to its file version.
@@ -888,6 +910,28 @@ mod dlssg_version_tests {
             "{note}"
         );
         assert!(!note.contains("the model folder LARP_DLSS_PATH"), "{note}");
+    }
+
+    #[test]
+    fn no_frame_generation_names_what_the_player_can_change() {
+        use crate::mfg::Arch;
+        for arch in [Arch::Ada, Arch::Blackwell, Arch::AmpereTuring, Arch::Other] {
+            let off = unavailable_reason(Some(false), arch);
+            assert!(off.contains("GPU scheduling is off"), "{off}");
+            assert!(off.contains("Settings > System > Display > Graphics"), "{off}");
+        }
+        for scheduling in [Some(true), None] {
+            for arch in [Arch::AmpereTuring, Arch::Other] {
+                let old_card = unavailable_reason(scheduling, arch);
+                assert!(old_card.contains("RTX 40 or 50"), "{old_card}");
+                assert!(old_card.contains("MVFG"), "{old_card}");
+            }
+            for arch in [Arch::Ada, Arch::Blackwell] {
+                let new_card = unavailable_reason(scheduling, arch);
+                assert!(new_card.contains("scheduling on and a recent driver"), "{new_card}");
+                assert!(new_card.starts_with("frame generation is not available"), "{new_card}");
+            }
+        }
     }
 
     #[test]

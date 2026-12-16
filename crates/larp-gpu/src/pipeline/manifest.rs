@@ -207,6 +207,11 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_TITLE_MEMORY",
     "LARP_SKIP_INTRO",
     "LARP_SKIP_BINK",
+    // The HUD log and the stick puzzle's mouse (`larp_hle` `mousehook`): they
+    // read the title's HUD and move the mouse, never a pipeline.
+    "LARP_HUD_LOG",
+    "LARP_PUZZLE_HUD",
+    "LARP_STICK_PUZZLE",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];

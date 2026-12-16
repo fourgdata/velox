@@ -109,6 +109,22 @@ pub(crate) fn note_removal() {
     );
 }
 
+/// Windows' Hardware-accelerated GPU scheduling, from `HwSchMode` under
+/// [`KEY`] (2 on, 1 off); `None` where the value is not there. DLSS frame
+/// generation needs it on.
+pub fn gpu_scheduling() -> Option<bool> {
+    scheduling_of(dword("HwSchMode"))
+}
+
+/// [`gpu_scheduling`] from the value as read.
+fn scheduling_of(value: Option<u32>) -> Option<bool> {
+    match value {
+        Some(2) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
 /// `TdrLevel`, `TdrDelay` and `TdrDdiDelay` as the registry has them (`None`:
 /// not set, Windows' default), for `larp tdr`.
 pub fn read_values() -> [Option<u32>; 3] {
@@ -169,6 +185,14 @@ mod tests {
             level,
             ..Tdr::default()
         }
+    }
+
+    #[test]
+    fn gpu_scheduling_is_on_at_2_and_off_at_1() {
+        assert_eq!(scheduling_of(Some(2)), Some(true));
+        assert_eq!(scheduling_of(Some(1)), Some(false));
+        assert_eq!(scheduling_of(None), None);
+        assert_eq!(scheduling_of(Some(0)), None);
     }
 
     #[test]
