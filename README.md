@@ -76,7 +76,8 @@ against that baseline with `tools/frame-report/frame_report.py`.
 - Release builds use whole-program LTO, a single codegen unit and
   `x86-64-v3` (AVX2) code generation.
 - A profiling build and `tools/velox/profile.cmd` record where CPU time goes
-  on a player's PC (Tracy).
+  on a player's PC (Tracy). The release workflow builds it only when its
+  `tracy` input is set, so releases carry just the build to play.
 - **Velox's own F10 menu:** dark carbon with red for what is picked, flat
   square tabs (the one shown in solid red), section names in red and Segoe UI
   throughout; the classic panel (M) has the same colours with "VELOX" in its
