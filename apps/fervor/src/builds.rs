@@ -300,7 +300,7 @@ pub fn download(
 }
 
 /// Files of the packages Fervor started from, which the launcher replaces:
-/// LarpCity's scripts, then Velox's (Fervor's name before 0.8.0). Paths are
+/// LarpCity's scripts, then Velox's (Fervor's earlier name). Paths are
 /// relative to the Fervor folder.
 const OLDER_FILES: [&str; 25] = [
     "series-s.cmd",
@@ -356,7 +356,7 @@ pub fn older_files(root: &Path) -> Vec<PathBuf> {
 /// and the settings saved to `fervor.ini`.
 pub fn tidy(root: &Path) -> Result<usize, String> {
     if !root.join("bin").join(ENGINE_EXE).is_file() {
-        return Err("Install a Fervor 0.2 or newer build first.".to_owned());
+        return Err("Install a Fervor build first.".to_owned());
     }
     if !root.join("fervor.ini").is_file() {
         return Err("Save the settings first.".to_owned());

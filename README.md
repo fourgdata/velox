@@ -1,6 +1,6 @@
 # Fervor
 
-Fervor (called Velox until 0.8.0) is a performance-focused fork of LarpCity
+Fervor (formerly Velox) is a performance-focused fork of LarpCity
 (`larpcity/larp`, no longer online), a compatibility layer that runs an Xbox
 Series title on Windows from files the user supplies. Fervor is its own build
 and was never an official LarpCity release.
@@ -57,8 +57,8 @@ against that baseline with `tools/frame-report/frame_report.py`.
   Direct3D 12, bound to the P-cores, so the game's threads go back to the
   game sooner (LarpCity's `LARP_DEFER_LISTS`). Copies of buffers no longer
   wait for the card's render-target and depth work to drain (LarpCity's
-  `LARP_SCOPED_COPY_BARRIER`). Fervor 0.7.0 turned both on; from 0.7.1 they
-  are off again while a texture and model corruption seen on 0.7.0 is
+  `LARP_SCOPED_COPY_BARRIER`). Velox 0.7.0 turned both on; from Velox 0.7.1
+  they are off again while a texture and model corruption seen on 0.7.0 is
   looked into. Either can be turned on with `=1` in `extra.env`.
 - **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
   game and the pages it read while the pipelines were made stayed counted as

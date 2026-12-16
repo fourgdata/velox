@@ -21,8 +21,8 @@ pub fn hidden(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// The engine's file name. A folder set up by Velox (Fervor's name before
-/// 0.8.0) or before its 0.2 has an older name, which [`engine`] still finds.
+/// The engine's file name. A folder set up by Velox (Fervor's earlier name),
+/// or before Velox 0.2, has an older name, which [`engine`] still finds.
 pub const ENGINE_EXE: &str = "fervor-engine.exe";
 pub const VELOX_ENGINE_EXE: &str = "velox-engine.exe";
 const OLDER_ENGINE_EXE: &str = "larp.exe";
@@ -34,8 +34,8 @@ const OLDER_ENGINE_EXE: &str = "larp.exe";
 /// the threads that record the command lists raised to the title's job
 /// threads' priority (LarpCity #6004).
 ///
-/// Fervor 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
-/// `LARP_SCOPED_COPY_BARRIER` (LarpCity #6560). 0.7.1 leaves both at the
+/// Velox 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
+/// `LARP_SCOPED_COPY_BARRIER` (LarpCity #6560). Velox 0.7.1 left both at the
 /// engine's default (off) again: a fresh 0.7.0 install showed a model with a
 /// wrong texture and one with most of its head missing, and these two were
 /// the only default changes in how lists are recorded. `extra.env` can still

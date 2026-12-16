@@ -15,9 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Fervor's application on Discord: its name is what the profile shows.
 const APP_ID: &str = "1581672237013139551";
-/// The logo (`packaging/discord/fervor.png`), at the commit that added it.
+/// The logo (`packaging/discord/fervor.png`) on the repository's main branch.
 const LOGO: &str =
-    "https://raw.githubusercontent.com/fourgdata/velox/553bca6c06d6a16cc945a5e5080ec9bdc20aeeaa/packaging/discord/fervor.png";
+    "https://raw.githubusercontent.com/fervorlabs/fervor/main/packaging/discord/fervor.png";
 /// How often the profile is brought up to date (Discord takes at most five
 /// updates in twenty seconds).
 const EVERY: Duration = Duration::from_secs(20);

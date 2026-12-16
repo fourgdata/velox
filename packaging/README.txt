@@ -51,7 +51,7 @@ In the game: F9 performance panel, F10 settings menu.
 
 FROM VELOX
 ----------
-Fervor was called Velox until 0.8.0. Unpack this zip over your Velox folder
+Fervor was called Velox before. Unpack this zip over your Velox folder
 and open Fervor.exe: your velox.ini settings are brought over, and the Builds
 tab moves Velox.exe, bin\velox-engine.exe and velox.ini to _old\. On the
 Setup tab, set the high-performance GPU and the NVIDIA shader heap again:

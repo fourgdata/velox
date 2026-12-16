@@ -120,7 +120,7 @@ pub fn detect(
         let err = String::from_utf8_lossy(&out.stderr);
         let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
         return Err(if first.is_empty() {
-            "the engine said nothing about this PC (an engine older than 0.7.0?)".to_owned()
+            "the engine said nothing about this PC (an engine older than Velox 0.7.0?)".to_owned()
         } else {
             format!("the engine could not read this PC: {first}")
         });

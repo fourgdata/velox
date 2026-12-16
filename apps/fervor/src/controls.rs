@@ -19,7 +19,7 @@ profile = classic
 keyboard_driving = 1
 ";
 
-/// The layout the 0.6.0 launcher wrote. Its keys pressed the wrong pad
+/// The layout the Velox 0.6.0 launcher wrote. Its keys pressed the wrong pad
 /// buttons for the game's own scheme (Shift jumped, Ctrl ran);
 /// [`write_if_missing`] replaces it where it is still as written.
 const LAYOUT_0_6_0: &str = "\

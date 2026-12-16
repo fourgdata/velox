@@ -4,7 +4,7 @@
 //! `NAME=value` lines) adds variables of its own after them, for settings
 //! the launcher has no control for.
 //!
-//! A folder Velox (Fervor's name before 0.8.0) set up has `velox.ini`, and
+//! A folder Velox (Fervor's earlier name) set up has `velox.ini`, and
 //! one set up by the older scripts `options.ini` and `user.env`: [`load`]
 //! reads those when there is no `fervor.ini` yet.
 
@@ -237,7 +237,7 @@ fn apply(s: &mut Settings, key: &str, v: &str) {
     }
 }
 
-/// The settings file Velox, Fervor's name before 0.8.0, kept: the same
+/// The settings file Velox, Fervor's earlier name, kept: the same
 /// lines as `fervor.ini`.
 pub const VELOX_SETTINGS: &str = "velox.ini";
 
@@ -513,7 +513,7 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(get(&off).as_deref(), Some("1"));
-        // A settings file from before 0.6.2 has no mods line: mods load.
+        // A settings file from before Velox 0.6.2 has no mods line: mods load.
         let mut back = Settings::default();
         for (k, v) in ini_pairs("discord = 1\r\n") {
             apply(&mut back, &k, &v);
