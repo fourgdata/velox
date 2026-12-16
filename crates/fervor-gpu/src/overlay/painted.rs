@@ -1,13 +1,12 @@
 //! The performance panels, painted: the frame thread only records frame times ([`frame`]); a
-//! thread of its own paints the small panel twice a second, and the Fervor card ([`card`]) four
-//! times, (GDI, Windows' own fonts) into a picture the overlay blends over the output. The small
-//! panel's drawing is ported from the author's own panels for VIctory and Darner (`painted/*`).
+//! thread of its own paints F9's card, compact or full ([`card`]), four times a second (GDI,
+//! Windows' own fonts) into a picture the overlay blends over the output. The canvas is ported
+//! from the author's own panels for VIctory and Darner (`painted/canvas.rs`).
 
 mod canvas;
 mod card;
 mod machine;
 mod paint;
-mod small;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,9 +16,8 @@ use std::time::{Duration, Instant};
 
 use paint::Snapshot;
 
-/// How often the small panel is painted anew, and the card.
-const EVERY: Duration = Duration::from_millis(500);
-const CARD_EVERY: Duration = Duration::from_millis(250);
+/// How often the card is painted anew.
+const EVERY: Duration = Duration::from_millis(250);
 /// What the 1 % low is of.
 const MINUTE_MS: f64 = 60_000.0;
 /// After the panel opens, frames are not counted for this long (the first frames after a load or
@@ -77,17 +75,12 @@ pub(super) fn frame(presents: super::perf::PresentCount) {
             r.minute.pop_front();
         }
     }
-    let every = if size == super::perf::Size::Medium { CARD_EVERY } else { EVERY };
     // (Not at the first frames: a rate over a few milliseconds is not one.)
-    if now - r.last_paint < every.as_secs_f64() * 1000.0 || now - r.counts.1 < MIN_RATE_MS {
+    if now - r.last_paint < EVERY.as_secs_f64() * 1000.0 || now - r.counts.1 < MIN_RATE_MS {
         return;
     }
     r.last_paint = now;
-    let mut snapshot = r.snapshot(now, presents);
-    if size == super::perf::Size::Medium {
-        snapshot.card = true;
-        snapshot.frames = r.minute.iter().map(|f| f.1).collect();
-    }
+    let snapshot = r.snapshot(now, presents, size);
     let _ = r.to_paint.send(snapshot);
 }
 
@@ -106,28 +99,23 @@ pub(super) fn sized(size: super::perf::Size) {
 }
 
 impl Recorder {
-    fn snapshot(&mut self, now: f64, presents: super::perf::PresentCount) -> Snapshot {
+    fn snapshot(&mut self, now: f64, presents: super::perf::PresentCount, size: super::perf::Size) -> Snapshot {
         // Rates over the last paint's while.
         let (presents0, at0, frames) = self.counts;
         let secs = ((now - at0) / 1000.0).max(0.001);
         let title = f64::from(frames) / secs;
         let screen = presents.since(presents0).map(|count| count as f64 / secs);
         self.counts = (presents, now, 0);
-        let lows = super::perf::frame_lows(self.minute.iter().map(|f| f.1));
         let (times, _, amd) = super::perf::generation();
         let (_, height) = output();
         Snapshot {
             fps: title,
-            frame_ms: if title > 0.0 { 1000.0 / title } else { 0.0 },
-            low1_fps: lows.map_or(0.0, |[ms, _, _]| 1000.0 / f64::from(ms)),
             generation: (times, amd),
             // `PRESENTS` tracks NGX and Streamline; AMD's proxy uses DXGI's `GetLastPresentCount()`.
             screen_fps: if times > 1 { screen.unwrap_or(title) } else { title },
-            counted: lows.is_some(),
-
             height,
-            card: false,
-            frames: Vec::new(),
+            size,
+            frames: self.minute.iter().map(|f| f.1).collect(),
         }
     }
 }
@@ -152,7 +140,7 @@ fn painter() -> Sender<Snapshot> {
 }
 
 fn paint_loop(from: Receiver<Snapshot>) {
-    // The PC's readings, against the last ones (the card's).
+    // The PC's readings, against the last ones.
     let mut pc: Option<machine::Sampler> = None;
     while let Ok(mut s) = from.recv() {
         // Only the newest.
@@ -162,48 +150,16 @@ fn paint_loop(from: Receiver<Snapshot>) {
         if RECORDER.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             continue;
         }
-        let (canvas, size) = if s.card {
-            let read = pc.get_or_insert_with(machine::Sampler::new).read();
-            (card::paint(&card::Figures::gather(&s, read)), super::perf::Size::Medium)
-        } else {
-            let mut canvas = small::paint(&s, s.height);
-            shade(&mut canvas.px, canvas.w, |_| 0.9 * super::panels::opacity());
-            (canvas, super::perf::Size::Small)
-        };
+        let size = s.size;
+        let card = if size == super::perf::Size::Medium { card::Card::Full } else { card::Card::Compact };
+        let read = pc.get_or_insert_with(machine::Sampler::new).read();
+        let canvas = card::paint(&card::Figures::gather(&s, read), card);
         let strip = Arc::new((canvas.w, canvas.h, straight(&canvas.px)));
         // Under the record's lock, which a change of size takes: a picture made as the panel is
         // hidden, or for the size left, is not shown after.
         let held = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_some() && super::perf::size() == size {
             super::show_painted_in_corner(shows(strip));
-        }
-    }
-}
-
-/// The background's colour gradient under a premultiplied picture `w` wide, `strength(row)` (0 to
-/// 1) at each row.
-fn shade(px: &mut [u8], w: u32, strength: impl Fn(usize) -> f32) {
-    // The colour chosen in the menu, at the picture's corners (top left, top right, bottom left,
-    // bottom right).
-    let colour = super::panels::background();
-    let rows = px.len() / (w as usize * 4).max(1);
-    for (y, row) in px.chunks_exact_mut((w * 4) as usize).enumerate() {
-        let s = strength(y).clamp(0.0, 1.0);
-        if s <= 0.0 {
-            continue;
-        }
-        let fy = y as f32 / rows.max(2).saturating_sub(1) as f32;
-        for (x, p) in row.chunks_exact_mut(4).enumerate() {
-            let fx = x as f32 / w.max(2).saturating_sub(1) as f32;
-            let a = f32::from(p[3]) / 255.0;
-            let under = s * (1.0 - a);
-            for i in 0..3 {
-                let top = colour[0][i] + (colour[1][i] - colour[0][i]) * fx;
-                let bottom = colour[2][i] + (colour[3][i] - colour[2][i]) * fx;
-                let at = top + (bottom - top) * fy;
-                p[i] = (f32::from(p[i]) + under * at).round().min(255.0) as u8;
-            }
-            p[3] = ((a + under) * 255.0).round() as u8;
         }
     }
 }
@@ -251,17 +207,19 @@ mod tests {
         }
     }
 
-    /// The 1 % low is shown from 100 frames and includes the whole slow tail.
+    /// A snapshot carries the last minute's frames, oldest first, and the size it is for.
     #[test]
-    fn low_needs_enough_frames() {
-        let zero = super::super::perf::PresentCount::Layer(0);
-        assert!(!recorder_with(0).snapshot(1000.0, zero).counted);
-        assert!(!recorder_with(1).snapshot(1000.0, zero).counted);
-        assert!(!recorder_with(99).snapshot(1000.0, zero).counted);
-        assert!(recorder_with(100).snapshot(1000.0, zero).counted);
+    fn snapshots_carry_the_minute_s_frames() {
+        use super::super::perf::{PresentCount, Size};
+        assert!(recorder_with(0).snapshot(1000.0, PresentCount::Layer(0), Size::Small).frames.is_empty());
         let mut r = recorder_with(200);
         r.minute[0].1 = 90.0;
-        assert_eq!(r.snapshot(2000.0, zero).low1_fps, 20.0);
+        let s = r.snapshot(2000.0, PresentCount::Layer(0), Size::Medium);
+        assert_eq!(s.frames.len(), 200);
+        assert_eq!(s.frames[0], 90.0);
+        assert_eq!(s.size, Size::Medium);
+        let s = r.snapshot(2000.0, PresentCount::Layer(0), Size::Small);
+        assert_eq!(s.size, Size::Small);
     }
 
     /// The panel over a grey picture, at several screens' sizes, written where
@@ -278,33 +236,19 @@ mod tests {
             (3840, 2160),
             (2560, 1600),
         ] {
-            let s = Snapshot {
-                fps: 60.0,
-                frame_ms: 16.7,
-                low1_fps: 56.0,
-                generation: (2, false),
-                screen_fps: 120.0,
-                counted: true,
-                height: h,
-                card: false,
-                frames: Vec::new(),
-            };
-            let mut canvas = small::paint(&s, h);
-            shade(&mut canvas.px, canvas.w, |_| {
-                0.9 * super::super::panels::opacity()
-            });
-            write_over_grey(&dir, &format!("small-{w}x{h}"), &canvas, (w, h));
-            let card = card::paint(&fake_card(h));
-            write_over_grey(&dir, &format!("card-{w}x{h}"), &card, (w, h));
-            // The card alone, with its alpha (a PAM picture), to lay over a screenshot.
-            if (w, h) == (1920, 1080) {
-                let mut out = format!(
-                    "P7\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
-                    card.w, card.h
-                )
-                .into_bytes();
-                out.extend(straight(&card.px).iter().flatten());
-                std::fs::write(std::path::Path::new(&dir).join("card-1080p.pam"), out).expect("written");
+            for (name, which) in [("compact", card::Card::Compact), ("card", card::Card::Full)] {
+                let card = card::paint(&fake_card(h), which);
+                write_over_grey(&dir, &format!("{name}-{w}x{h}"), &card, (w, h));
+                // The card alone, with its alpha (a PAM picture), to lay over a screenshot.
+                if (w, h) == (1920, 1080) {
+                    let mut out = format!(
+                        "P7\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+                        card.w, card.h
+                    )
+                    .into_bytes();
+                    out.extend(straight(&card.px).iter().flatten());
+                    std::fs::write(std::path::Path::new(&dir).join(format!("{name}-1080p.pam")), out).expect("written");
+                }
             }
         }
     }
@@ -347,13 +291,10 @@ mod tests {
         };
         let s = Snapshot {
             fps: 41.0,
-            frame_ms: 24.4,
-            low1_fps: 30.0,
             generation: (2, false),
             screen_fps: 82.0,
-            counted: true,
             height,
-            card: true,
+            size: super::super::perf::Size::Medium,
             frames,
         };
         let mut f = card::Figures::gather(&s, machine);

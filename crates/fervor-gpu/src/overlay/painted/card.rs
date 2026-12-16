@@ -1,18 +1,36 @@
-//! The Fervor card, F9's second size: what the game runs at (the rate large, the frame time, the
+//! F9's cards, in Fervor's red on the background chosen in the menu, our own drawing.
+//!
+//! The compact card (F9's first size): the rate large with the frame time, the last minute's 1 %
+//! low, best second and the frame time 95 % of frames beat, a short graph of the last frames'
+//! times, and a row for the PC (the card's load, the game's share of the processor, the card's
+//! memory and the game's).
+//!
+//! The full card (its second size): what the game runs at (the rate large, the frame time, the
 //! last minute's average, lows and best second, a graph of the last frames' times), then the PC
 //! that runs it (the card: its name, load, time a frame, draws and memory by the layer's pools; the
 //! processor: its name, each core's load and the game's share; the memory: the game's and the
-//! system's), with the upscaler and frame generation in its head. Our own drawing, in Fervor's red
-//! on the background chosen in the menu.
+//! system's).
+//!
+//! Both have the upscaler and frame generation in their head.
 
-use super::super::panels;
+use super::super::panels::{self, Part};
 use super::canvas::{Align, Canvas, FIGURES};
 use super::machine::Machine;
 use super::paint::Snapshot;
 use crate::hostmem::Pool;
 
-/// The card's width, in reference units ([`super::small::scale`]), and its inner margin.
+/// The reference's height: layouts are drawn for a screen of this many pixels and scaled to the
+/// screen's own.
+const REF_H: f32 = 941.0;
+
+/// Reference units to pixels for a screen `height` high.
+fn scale(height: u32) -> f32 {
+    (height as f32 / REF_H).max(0.5)
+}
+
+/// The cards' widths, in reference units ([`scale`]), and their inner margin.
 const W: f32 = 324.0;
+const W_COMPACT: f32 = 312.0;
 const PAD: f32 = 14.0;
 /// The frames the graph shows.
 const GRAPH_FRAMES: usize = 120;
@@ -30,6 +48,18 @@ const DIM: [u8; 3] = [150, 154, 168];
 const AMBER: [u8; 3] = [255, 176, 64];
 const GREEN: [u8; 3] = [86, 204, 124];
 const TRACK: [u8; 3] = [255, 255, 255];
+/// The compact card's bars for the card's memory and the game's.
+const VRAM_BLUE: [u8; 3] = [86, 156, 255];
+const RAM_VIOLET: [u8; 3] = [184, 124, 255];
+
+/// Which of F9's cards.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Card {
+    /// F9's first size: the rate, the lows, a short graph and a row for the PC.
+    Compact,
+    /// Its second: all of it.
+    Full,
+}
 
 /// What the card shows.
 pub(super) struct Figures {
@@ -40,6 +70,8 @@ pub(super) struct Figures {
     pub average: Option<f64>,
     pub lows: Option<[f32; 2]>,
     pub best: Option<f64>,
+    /// The frame time (ms) 95 % of the last minute's frames took at most.
+    pub p95: Option<f32>,
     /// The last frames' times (ms), oldest first.
     pub graph: Vec<f32>,
     /// Frame generation: frames shown for each of the title's (0 or 1: off), and the rate shown.
@@ -69,6 +101,7 @@ impl Figures {
             average: average_rate(&s.frames),
             lows: crate::overlay::perf::frame_lows(s.frames.iter().copied()).map(|[one, tenth, _]| [one, tenth]),
             best: best_second(&s.frames),
+            p95: p95_ms(&s.frames),
             graph: s.frames[s.frames.len().saturating_sub(GRAPH_FRAMES)..].to_vec(),
             shown_each: s.generation.0,
             screen_fps: s.screen_fps,
@@ -119,6 +152,16 @@ fn best_second(frames: &[f32]) -> Option<f64> {
         }
     }
     best
+}
+
+/// The frame time (ms) 95 % of `frames` took at most, from the 100 frames the lows also need.
+fn p95_ms(frames: &[f32]) -> Option<f32> {
+    if frames.len() < 100 {
+        return None;
+    }
+    let mut sorted = frames.to_vec();
+    let at = (frames.len() * 95).div_ceil(100) - 1;
+    Some(*sorted.select_nth_unstable_by(at, f32::total_cmp).1)
 }
 
 /// A pool's colour, distinct from the others' on a dark ground, and its short name.
@@ -178,7 +221,8 @@ impl Pen {
     /// `text` with its letters' middle at `mid`; returns its width.
     #[allow(clippy::too_many_arguments)]
     fn text(&mut self, x: f32, mid: f32, size: f32, weight: i32, color: [u8; 3], align: Align, text: &str) -> f32 {
-        // (As the small panel places its texts: figures are drawn larger, `canvas::FIGURES`.)
+        // (Figures are drawn larger than the size asked, `canvas::FIGURES`, and Bahnschrift sits a
+        // little lower in its cell.)
         let drawn = if weight >= 600 && size <= 18.0 { size * FIGURES } else { size };
         let lift = if weight >= 600 { drawn * 0.07 } else { 0.0 };
         let k = self.k;
@@ -246,16 +290,23 @@ impl Pen {
     }
 }
 
-/// The card for a screen `height` high.
-pub(super) fn paint(f: &Figures) -> Canvas {
-    let k = super::small::scale(f.height) * panels::scale();
+/// The card `card` for a screen `f.height` high.
+pub(super) fn paint(f: &Figures, card: Card) -> Canvas {
+    let k = scale(f.height) * panels::scale();
+    let (width, tall) = match card {
+        Card::Compact => (W_COMPACT, 240.0),
+        Card::Full => (W, 640.0),
+    };
     // Drawn on a tall picture, then cut to what it took.
-    let mut c = Canvas::new((W * k).ceil() as u32, (640.0 * k).ceil() as u32);
+    let mut c = Canvas::new((width * k).ceil() as u32, (tall * k).ceil() as u32);
     c.k = k;
     let mut p = Pen { c, k };
-    let right = W - PAD;
-    let inner = W - 2.0 * PAD;
-    let bottom = body(&mut p, f, right, inner);
+    let right = width - PAD;
+    let inner = width - 2.0 * PAD;
+    let bottom = match card {
+        Card::Compact => compact(&mut p, f, right, inner),
+        Card::Full => body(&mut p, f, right, inner),
+    };
     let h = ((bottom + PAD) * k).ceil() as u32;
     let mut out = Canvas::new(p.c.w, h.min(p.c.h));
     out.k = k;
@@ -287,14 +338,8 @@ fn over(under: &mut [u8], top: &[u8]) {
     }
 }
 
-/// The card's contents; returns where they end.
-fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
-    // The head: the mark, the name and the version; the upscaler, frame generation and the key.
-    let mid = 22.0;
-    p.mark(PAD, mid - 8.0, 16.0);
-    let x = PAD + 20.0;
-    let x = x + p.text(x, mid, 15.0, 700, WHITE, Align::Left, "FERVOR");
-    p.text(x + 6.0, mid + 1.0, 10.0, 400, DIM, Align::Left, f.version);
+/// The key's chip, frame generation's and the upscaler's, from `right` leftwards, at `mid`.
+fn chips(p: &mut Pen, f: &Figures, right: f32, mid: f32) {
     let mut at = right;
     at -= p.chip_left_of(at, mid, "F9", TRACK, 0.14) + 5.0;
     if f.shown_each > 1 {
@@ -304,6 +349,125 @@ fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
     if let Some(name) = f.upscaler {
         p.chip_left_of(at, mid, name, BRAND, 0.85);
     }
+}
+
+/// A frame time as the cards write it: "--" for none, whole milliseconds from 100.
+fn ms_figure(ms: f64) -> String {
+    if !(ms.is_finite() && ms > 0.0) {
+        "--".into()
+    } else if ms >= 100.0 {
+        format!("{ms:.0}")
+    } else {
+        format!("{ms:.1}")
+    }
+}
+
+/// The pipelines being made and queued, in words.
+fn compiling_words(making: u64, queued: u64) -> String {
+    format!(
+        "{}: {}",
+        fervor_core::i18n::text("perf.compiling"),
+        fervor_core::i18n::format("perf.compiling_detail", &[&making, &queued])
+    )
+}
+
+/// The compact card's contents; returns where they end. Without the menu's details only its head
+/// and the rate.
+fn compact(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
+    // The head: the mark, the name and the version; the upscaler, frame generation and the key.
+    let mid = 17.0;
+    p.mark(PAD, mid - 6.5, 13.0);
+    let x = PAD + 17.0;
+    let x = x + p.text(x, mid, 12.0, 700, WHITE, Align::Left, "FERVOR");
+    p.text(x + 5.0, mid + 0.5, 9.0, 400, DIM, Align::Left, f.version);
+    chips(p, f, right, mid);
+    p.line(PAD, 30.0, right, 30.0, 1.0, TRACK, 0.10);
+    p.line(PAD, 30.0, PAD + 26.0, 30.0, 1.6, BRAND, 1.0);
+
+    // The rate, large, with the frame time beside it.
+    let mid = 53.0;
+    let w = p.text(PAD - 1.0, mid, 32.0, 700, RED, Align::Left, &rate(Some(f.fps)));
+    let x = PAD + w + 5.0;
+    p.text(x, mid - 6.0, 11.0, 600, TEXT, Align::Left, "FPS");
+    let ms = ms_figure(f.frame_ms);
+    let w = p.text(x, mid + 8.0, 10.0, 600, WHITE, Align::Left, &ms);
+    p.text(x + w + 2.0, mid + 8.0, 9.0, 400, DIM, Align::Left, "ms");
+    if !panels::shows(Part::SmallDetail) {
+        return mid + 16.0;
+    }
+
+    // The last minute: its 1 % low, its best second, and the frame time 95 % of frames beat.
+    const COLUMN: f32 = 54.0;
+    let x0 = right - 3.0 * COLUMN + 4.0;
+    let one = f.lows.map(|[one, _]| 1000.0 / f64::from(one));
+    for (i, (name, value)) in [("1% LOW", one), ("PEAK", f.best)].into_iter().enumerate() {
+        let x = x0 + COLUMN * i as f32;
+        p.label(x, mid - 9.0, Align::Left, name);
+        p.text(x, mid + 7.0, 14.0, 600, value.map_or(DIM, rate_colour), Align::Left, &rate(value));
+    }
+    let x = x0 + 2.0 * COLUMN;
+    p.label(x, mid - 9.0, Align::Left, "P95");
+    let p95 = f.p95.map(f64::from);
+    let colour = p95.map_or(DIM, |ms| rate_colour(1000.0 / ms));
+    let w = p.text(x, mid + 7.0, 14.0, 600, colour, Align::Left, &ms_figure(p95.unwrap_or(0.0)));
+    if p95.is_some() {
+        p.text(x + w + 2.0, mid + 8.0, 8.0, 400, DIM, Align::Left, "ms");
+    }
+
+    // The last frames' times.
+    let (y, gh) = (72.0, 36.0);
+    graph(p, &f.graph, PAD, y, inner, gh);
+    let y = y + gh;
+
+    // The PC: the card's load, the game's share of the processor, the card's memory and the
+    // game's, each over a bar.
+    let m = &f.machine;
+    let percent = |v: Option<f32>| v.map(|v| (format!("{v:.0}"), "%", (v / 100.0, load_colour(v / 100.0))));
+    let vram = m.vram.map(|(budget, used)| {
+        let colour = if used > budget { AMBER } else { VRAM_BLUE };
+        (format!("{:.1}", gb(used)), "GB", (used as f32 / budget.max(1) as f32, colour))
+    });
+    let ram = (m.game_ram > 0).then(|| {
+        let total = m.ram.map_or(0, |(_, total)| total);
+        (format!("{:.1}", gb(m.game_ram)), "GB", (m.game_ram as f32 / total.max(1) as f32, RAM_VIOLET))
+    });
+    let cell = inner / 4.0;
+    for (i, (name, value)) in
+        [("GPU", percent(f.busy)), ("CPU", percent(m.game_cpu)), ("VRAM", vram), ("RAM", ram)].into_iter().enumerate()
+    {
+        let x = PAD + cell * i as f32;
+        p.label(x, y + 12.0, Align::Left, name);
+        let (share, colour) = match &value {
+            Some((figure, unit, fill)) => {
+                let w = p.text(x, y + 26.0, 13.0, 600, WHITE, Align::Left, figure);
+                p.text(x + w + 2.0, y + 27.0, 8.0, 400, DIM, Align::Left, unit);
+                *fill
+            }
+            None => {
+                p.text(x, y + 26.0, 13.0, 600, DIM, Align::Left, "--");
+                (0.0, DIM)
+            }
+        };
+        bar(p, x, y + 34.0, cell - 10.0, 3.0, share, colour);
+    }
+    let mut bottom = y + 37.0;
+    if let Some((making, queued)) = f.compiling {
+        let words = p.fit(9.0, 400, &compiling_words(making, queued), inner);
+        p.text(PAD, bottom + 11.0, 9.0, 400, AMBER, Align::Left, &words);
+        bottom += 16.0;
+    }
+    bottom
+}
+
+/// The card's contents; returns where they end.
+fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
+    // The head: the mark, the name and the version; the upscaler, frame generation and the key.
+    let mid = 22.0;
+    p.mark(PAD, mid - 8.0, 16.0);
+    let x = PAD + 20.0;
+    let x = x + p.text(x, mid, 15.0, 700, WHITE, Align::Left, "FERVOR");
+    p.text(x + 6.0, mid + 1.0, 10.0, 400, DIM, Align::Left, f.version);
+    chips(p, f, right, mid);
     p.line(PAD, 36.0, right, 36.0, 1.0, TRACK, 0.10);
     p.line(PAD, 36.0, PAD + 34.0, 36.0, 1.6, BRAND, 1.0);
 
@@ -311,7 +475,7 @@ fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
     let mid = 62.0;
     let w = p.text(PAD - 1.0, mid, 40.0, 700, RED, Align::Left, &rate(Some(f.fps)));
     p.text(PAD + w + 5.0, mid + 8.0, 12.0, 600, TEXT, Align::Left, "FPS");
-    let ms = if f.frame_ms > 0.0 { format!("{:.1}", f.frame_ms) } else { "--".into() };
+    let ms = ms_figure(f.frame_ms);
     let unit = p.measure(11.0, 400, "ms");
     p.text(right, mid - 4.0, 11.0, 400, DIM, Align::Right, "ms");
     p.text(right - unit - 4.0, mid - 4.0, 20.0, 600, WHITE, Align::Right, &ms);
@@ -343,12 +507,7 @@ fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
     // The memory.
     y = memory(p, &f.machine, y + 12.0, right, inner);
     if let Some((making, queued)) = f.compiling {
-        let words = format!(
-            "{}: {}",
-            fervor_core::i18n::text("perf.compiling"),
-            fervor_core::i18n::format("perf.compiling_detail", &[&making, &queued])
-        );
-        p.text(PAD, y + 12.0, 10.0, 400, AMBER, Align::Left, &words);
+        p.text(PAD, y + 12.0, 10.0, 400, AMBER, Align::Left, &compiling_words(making, queued));
         y += 20.0;
     }
     y
@@ -578,6 +737,25 @@ mod tests {
         assert_eq!(best_second(&frames), Some(100.0));
         // One long frame does not make a second alone.
         assert_eq!(best_second(&[1500.0]), None);
+    }
+
+    #[test]
+    fn p95_is_the_time_95_percent_of_frames_beat() {
+        assert_eq!(p95_ms(&[10.0; 99]), None);
+        // 95 frames of 10 ms and 5 of 40 ms: the 95th is the last of the 10 ms ones.
+        let frames: Vec<f32> = [40.0; 5].into_iter().chain([10.0; 95]).collect();
+        assert_eq!(p95_ms(&frames), Some(10.0));
+        // One more slow frame and the 95th is a slow one.
+        let frames: Vec<f32> = [40.0; 6].into_iter().chain([10.0; 94]).collect();
+        assert_eq!(p95_ms(&frames), Some(40.0));
+    }
+
+    #[test]
+    fn frame_times_are_written_to_a_tenth_under_100_ms() {
+        assert_eq!(ms_figure(0.0), "--");
+        assert_eq!(ms_figure(f64::NAN), "--");
+        assert_eq!(ms_figure(23.24), "23.2");
+        assert_eq!(ms_figure(104.6), "105");
     }
 
     #[test]
