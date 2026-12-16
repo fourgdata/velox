@@ -46,12 +46,19 @@ fn settings_file(exe: Option<&Path>) -> Result<PathBuf> {
 /// out.
 pub fn print_pc(exe: Option<&Path>, heap: Option<&HeapRead>) {
     let hw = recommend::hardware();
-    for line in pc_lines(hw, crate::header::cpu_name().as_deref(), heap.map(|read| read.mb), settings_file(exe).ok().as_deref()) {
+    let scheduling = larp_gpu::tdr::gpu_scheduling();
+    for line in pc_lines(hw, crate::header::cpu_name().as_deref(), heap.map(|read| read.mb), scheduling, settings_file(exe).ok().as_deref()) {
         println!("{line}");
     }
 }
 
-fn pc_lines(hw: &larp_gpu::hwinfo::Hardware, cpu: Option<&str>, heap: Option<Option<u32>>, settings: Option<&Path>) -> Vec<String> {
+fn pc_lines(
+    hw: &larp_gpu::hwinfo::Hardware,
+    cpu: Option<&str>,
+    heap: Option<Option<u32>>,
+    scheduling: Option<bool>,
+    settings: Option<&Path>,
+) -> Vec<String> {
     use larp_gpu::hwinfo::Vendor;
     // A tab or a line end in a name would break its line.
     let clean = |text: &str| text.replace(['\t', '\r', '\n'], " ").trim().to_owned();
@@ -83,6 +90,11 @@ fn pc_lines(hw: &larp_gpu::hwinfo::Hardware, cpu: Option<&str>, heap: Option<Opt
         Some(Some(mb)) => lines.push(format!("heap\t{mb}")),
         Some(None) => lines.push("heap\tdefault".to_owned()),
         None => {}
+    }
+    // Windows' Hardware-accelerated GPU scheduling: DLSS frame generation
+    // needs it on.
+    if let Some(on) = scheduling {
+        lines.push(format!("gpu_scheduling\t{}", u8::from(on)));
     }
     if let Some(path) = settings {
         lines.push(format!("settings\t{}", clean(&path.display().to_string())));
@@ -169,7 +181,7 @@ mod tests {
             os: Os::Windows11,
             display: Some(Display { width: 1920, height: 1080, refresh_hz: 165, hdr: false }),
         };
-        let lines = pc_lines(&hw, Some("Intel(R) Core(TM) i7-14700HX\t"), Some(None), Some(Path::new("C:\\Velox\\data\\7952987A\\settings.ini")));
+        let lines = pc_lines(&hw, Some("Intel(R) Core(TM) i7-14700HX\t"), Some(None), Some(false), Some(Path::new("C:\\Velox\\data\\7952987A\\settings.ini")));
         assert_eq!(
             lines,
             [
@@ -183,11 +195,12 @@ mod tests {
                 "display\t1920x1080 165",
                 "hdr\t0",
                 "heap\tdefault",
+                "gpu_scheduling\t0",
                 "settings\tC:\\Velox\\data\\7952987A\\settings.ini",
             ]
         );
         let unknown = Hardware { gpu: String::new(), vendor: Vendor::Other, vram_mb: 0, ram_gb: 0, threads: 4, os: Os::Proton, display: None };
-        assert_eq!(pc_lines(&unknown, None, None, None), ["vendor\tother", "threads\t4", "os\tLinux (Wine/Proton)"]);
+        assert_eq!(pc_lines(&unknown, None, None, None, None), ["vendor\tother", "threads\t4", "os\tLinux (Wine/Proton)"]);
     }
 
     #[test]

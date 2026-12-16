@@ -490,8 +490,9 @@ fn available_dlss() -> Result<u32, String> {
     }
     if available != Some(1) {
         return Err(format!(
-            "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {}; the model nvngx_dlssg.dll is looked for in {})",
+            "{} (FrameGeneration.Available {available:?}, FeatureInitResult {}; the model \
+             nvngx_dlssg.dll is looked for in {})",
+            unavailable_reason(crate::tdr::gpu_scheduling()),
             init_result_text(init_result),
             models_place(crate::dlss::model_folder().is_some())
         ));
@@ -501,6 +502,21 @@ fn available_dlss() -> Result<u32, String> {
     }
     crate::mfg::try_unlock_loaded_providers();
     Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
+}
+
+/// Why NGX has no frame generation, as a player can act on it: NGX's own
+/// result (often "UnableToInitializeFeature") does not say. `scheduling` is
+/// Windows' Hardware-accelerated GPU scheduling (`crate::tdr::gpu_scheduling`),
+/// which DLSS frame generation needs on; the card must be an RTX 40 or 50.
+fn unavailable_reason(scheduling: Option<bool>) -> &'static str {
+    if scheduling == Some(false) {
+        "frame generation is not available: Windows' Hardware-accelerated GPU scheduling is off, \
+         and DLSS frame generation needs it (Settings > System > Display > Graphics > Change \
+         default graphics settings, then restart the PC)"
+    } else {
+        "frame generation is not available: DLSS frame generation needs a GeForce RTX 40 or 50 \
+         card, Windows' Hardware-accelerated GPU scheduling on and a recent driver"
+    }
 }
 
 /// Where NGX looks for the model `nvngx_dlssg.dll`, as a message says it:
@@ -766,7 +782,7 @@ mod dlssg_version_tests {
     use super::{
         LoadedDll, NO_UPSCALER, VersionMismatchCheck, count_note, dlssg_version,
         dlssg_version_said, file_version, format_version, models_place, no_upscaler,
-        version_mismatch, version_mismatch_warning,
+        unavailable_reason, version_mismatch, version_mismatch_warning,
     };
 
     /// A `VS_FIXEDFILEINFO` up to its file version.
@@ -888,6 +904,18 @@ mod dlssg_version_tests {
             "{note}"
         );
         assert!(!note.contains("the model folder LARP_DLSS_PATH"), "{note}");
+    }
+
+    #[test]
+    fn no_frame_generation_names_what_the_player_can_change() {
+        let off = unavailable_reason(Some(false));
+        assert!(off.contains("GPU scheduling is off"), "{off}");
+        assert!(off.contains("Settings > System > Display > Graphics"), "{off}");
+        for scheduling in [Some(true), None] {
+            let other = unavailable_reason(scheduling);
+            assert!(other.contains("RTX 40 or 50"), "{other}");
+            assert!(other.starts_with("frame generation is not available"), "{other}");
+        }
     }
 
     #[test]
