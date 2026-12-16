@@ -4,8 +4,8 @@ Fervor
 Fervor runs your own copy of an Xbox Series game on Windows. It contains no
 game files: you need your own copy of the game.
 
-Made for NVIDIA GeForce RTX cards, and tuned for Intel CPUs first (AMD CPUs
-work too). AMD and Intel Arc graphics cards are not supported.
+Made for NVIDIA GeForce RTX cards, desktop and laptop, with Intel or AMD
+processors. AMD and Intel graphics cards are not supported.
 
 START
 -----

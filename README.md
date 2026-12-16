@@ -10,21 +10,22 @@ copy of the game.
 
 ## Requirements
 
-- **An NVIDIA GeForce RTX card.** Fervor is built and tuned for NVIDIA only
-  (DLSS, Reflex, the NVIDIA shader heap). AMD and Intel Arc cards are not
-  supported.
-- **An Intel CPU first, AMD second.** The game was made for the console's AMD
-  processor; Fervor turns its AMD-only instructions into native code for Intel
-  CPUs and keeps the game on Intel's performance cores. AMD Ryzen CPUs work
-  too. The CPU needs AVX2 (x86-64-v3).
+- **An NVIDIA GeForce RTX card, desktop or laptop.** Fervor is built and
+  tuned for NVIDIA only (DLSS, Reflex, the NVIDIA shader heap). AMD and Intel
+  graphics cards are not supported.
+- **An Intel or AMD processor** with AVX2 (x86-64-v3). The game was made for
+  the console's AMD processor; Fervor turns its AMD-only instructions into
+  native code on Intel CPUs and keeps the game on the performance cores of
+  Intel's hybrid CPUs. AMD Ryzen CPUs run it as they are.
 - Windows 10 or 11, 64-bit.
 
 ## Goal
 
-Raise the in-world frame rate on 8 GB laptop GPUs (the reference machine is an
-RTX 5070 Laptop with an i7-14700HX) from the 20 to 30 fps that LarpCity v1.3.1
-gives, toward 40 fps, without visual regressions. Every change is measured
-against that baseline with `tools/frame-report/frame_report.py`.
+Higher and steadier in-world frame rates on NVIDIA GeForce RTX cards, desktop
+and laptop, with Intel or AMD processors, without visual regressions. Every
+change is measured with `tools/frame-report/frame_report.py`. The numbers so
+far come from an RTX 5070 Laptop (8 GB) with an i7-14700HX, where LarpCity
+v1.3.1 gave 20 to 30 fps in the city.
 
 ## What Fervor changes
 
