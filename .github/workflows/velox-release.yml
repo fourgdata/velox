@@ -1,0 +1,224 @@
+name: Fervor release build
+
+# Builds larp.exe for x86-64-v3 (AVX2) CPUs and compiles the replacement
+# shaders, then uploads them with packaging/user.env as one artifact to drop
+# into an existing Larp folder.
+#   release: the `fervor` profile (fat LTO, one codegen unit), to play.
+#   tracy:   the `tracy` profile with Tracy zones, to measure with
+#            tools/fervor/profile.cmd. Slower; not for playing. Built only
+#            when the `tracy` input asks for it (never for a pushed tag).
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Release tag to publish both builds under (as fervor-0.1.0); empty for artifacts only'
+        required: false
+        default: ''
+      draft:
+        description: 'Publish the release as a draft (private to the repository) for a test before it goes out'
+        type: boolean
+        required: false
+        default: false
+      pgo:
+        description: 'Profile-guided optimization of the engine: off; train (an instrumented build that writes a profile while the game is played); use (optimized by fervor.proftext on the fervor-pgo branch)'
+        type: choice
+        options: ['off', train, use]
+        required: false
+        default: 'off'
+      tracy:
+        description: 'Also build the profiling (Tracy) build and attach it to the release; only to measure a slowdown'
+        type: boolean
+        required: false
+        default: false
+  push:
+    tags: ['fervor-*']
+
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # The profiling build only when asked: players need the release one.
+      matrix:
+        include: ${{ fromJSON(inputs.tracy && '[{"variant":"release","profile":"fervor","features":""},{"variant":"tracy","profile":"tracy","features":"--features tracy"}]' || '[{"variant":"release","profile":"fervor","features":""}]') }}
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: -C target-cpu=x86-64-v3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Name the build
+        shell: bash
+        run: |
+          if [ -n "${RELEASE_TAG}" ]; then name="${RELEASE_TAG}"; else name="fervor-$(git rev-parse --short=8 HEAD)"; fi
+          if [ "${{ matrix.variant }}" = tracy ]; then name="${name/fervor/fervor-tracy}"; fi
+          # The engine's window title shows "Fervor <this>".
+          echo "LARP_BUILD=${name#fervor-}" >> "$GITHUB_ENV"
+          echo "FERVOR_NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      # PGO_FLAGS and PGO_FEATURES go to the engine's build only (the
+      # release variant): `train` instruments it and adds the writer that
+      # saves its counts during play (apps/larp/src/pgo.rs); `use` builds it
+      # with the profile merged from the fervor-pgo branch's fervor.proftext,
+      # which `llvm-profdata merge --text` makes from the training runs.
+      - name: Profile-guided optimization
+        if: matrix.variant == 'release' && inputs.pgo != '' && inputs.pgo != 'off'
+        shell: bash
+        run: |
+          if [ "${{ inputs.pgo }}" = train ]; then
+            echo "PGO_FLAGS=-Cprofile-generate=pgo" >> "$GITHUB_ENV"
+            echo "PGO_FEATURES=--features pgo-train" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          rustup component add llvm-tools
+          profdata="$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-msvc/bin/llvm-profdata.exe"
+          git fetch --depth=1 origin fervor-pgo
+          git show FETCH_HEAD:fervor.proftext > "$RUNNER_TEMP/fervor.proftext"
+          "$profdata" merge -o "$RUNNER_TEMP/fervor.profdata" "$RUNNER_TEMP/fervor.proftext"
+          "$profdata" show "$RUNNER_TEMP/fervor.profdata" | tail -n 4
+          echo "PGO_FLAGS=-Cprofile-use=$(cygpath -w "$RUNNER_TEMP/fervor.profdata") -Cllvm-args=-no-pgo-warn-mismatch" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: fervor-${{ matrix.variant }}
+
+      - name: Build the engine
+        env:
+          RUSTFLAGS: -C target-cpu=x86-64-v3 ${{ env.PGO_FLAGS }}
+        run: cargo build --locked --profile ${{ matrix.profile }} -p larp ${{ matrix.features }} ${{ env.PGO_FEATURES }}
+
+      - name: Build the launcher
+        if: matrix.variant == 'release'
+        run: cargo build --locked --profile fervor -p fervor
+
+      - name: Test the launcher
+        if: matrix.variant == 'release'
+        run: cargo test --locked -p fervor
+
+      - name: Test the console instruction translation
+        if: matrix.variant == 'release'
+        run: cargo test --locked -p larp-loader --lib console_insn
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP $env:FERVOR_NAME
+          New-Item -ItemType Directory -Force (Join-Path $out 'bin'), (Join-Path $out 'tools') | Out-Null
+          Copy-Item "target\${{ matrix.profile }}\larp.exe" (Join-Path $out 'bin\fervor-engine.exe')
+          Copy-Item -Recurse target\shader-replace (Join-Path $out 'bin\shader-replace')
+          if ('${{ matrix.variant }}' -eq 'release') { Copy-Item target\fervor\fervor.exe (Join-Path $out 'Fervor.exe') }
+          Copy-Item tools\fervor\Profile-Fervor.ps1, tools\fervor\profile.cmd (Join-Path $out 'tools')
+          Copy-Item packaging\README.txt, packaging\controls.example.ini $out
+          Copy-Item LICENSE (Join-Path $out 'LICENSE.txt')
+          (Get-FileHash (Join-Path $out 'bin\fervor-engine.exe') -Algorithm SHA256).Hash | Set-Content (Join-Path $out 'fervor-engine.exe.sha256')
+          "FERVOR_OUT=$out" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      # What the engine needs beside it, so the zip runs on its own: the
+      # Direct3D 12 Agility SDK (bin\D3D12, the engine's D3D12SDKPath), NVIDIA
+      # DLSS super resolution, ray reconstruction and frame generation
+      # (bin\dlss), and the Visual C++ runtime. Each download is checked
+      # against a pinned SHA-256 (the same files LarpCity v1.3.1 ships).
+      # Fervor is for NVIDIA cards, so AMD FSR is not included.
+      - name: Add the runtimes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = $env:FERVOR_OUT
+          $tmp = Join-Path $env:RUNNER_TEMP 'runtimes'
+          New-Item -ItemType Directory -Force $tmp, (Join-Path $out 'bin\D3D12'), (Join-Path $out 'bin\dlss') | Out-Null
+          function Test-Sha($path, $sha) {
+            $got = (Get-FileHash $path -Algorithm SHA256).Hash
+            if ($got -ne $sha) { throw "${path}: SHA-256 $got, expected $sha" }
+          }
+          function Get-Checked($uri, $path, $sha) {
+            curl.exe --location --fail --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' --output $path $uri
+            if ($LASTEXITCODE -ne 0) { throw "download failed: $uri" }
+            Test-Sha $path $sha
+          }
+
+          $nupkg = Join-Path $tmp 'd3d12.zip'
+          Get-Checked 'https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg' $nupkg '70489669C2BBEAF318B62D72B0AC3E753D521387BFC848C9763791C4E920BFCC'
+          $d3d = Join-Path $tmp 'd3d12'
+          Expand-Archive $nupkg $d3d
+          foreach ($f in @(
+              @('D3D12Core.dll', '70A6D47D335B4A15180544C01A35B84474522A369DC582D85FE057313A3AEAA0'),
+              @('d3d12SDKLayers.dll', '3140822F550003D322B0A0681E0C40AF7364C561296A1D7EEB96B3258C9CD32D'))) {
+            $from = Join-Path $d3d "build\native\bin\x64\$($f[0])"
+            Test-Sha $from $f[1]
+            Copy-Item $from (Join-Path $out "bin\D3D12\$($f[0])")
+          }
+          Get-ChildItem $d3d -File | Where-Object Name -match 'licen' | Select-Object -First 1 |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $out 'bin\D3D12\LICENSE.txt') }
+
+          $dlss = 'https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689'
+          foreach ($f in @(
+              @('lib/Windows_x86_64/rel/nvngx_dlss.dll', 'D00B5B0AB29C3CA101B70C3A5ECB3A01B7EF33766A3383A28A18623083E6123E'),
+              @('lib/Windows_x86_64/rel/nvngx_dlssd.dll', 'B49435AE346F227FEAFE7BBE937D88277EA0EE7323975EC06488F377FDB46CEE'),
+              @('lib/Windows_x86_64/rel/nvngx_dlssg.dll', '8D59D49B36410DD6B62FEF2503A5871D347415BD85D943FA0848563A95DD50C7'),
+              @('LICENSE.txt', 'D4216E39EBEF5F9B50A6712EBB37BEEB5379862A67733A9999C651F21592AAF0'))) {
+            Get-Checked "$dlss/$($f[0])" (Join-Path $out "bin\dlss\$(Split-Path -Leaf $f[0])") $f[1]
+          }
+
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $crt) { throw "no Visual C++ redistributable folder under $vs" }
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item (Join-Path $crt.FullName $f) (Join-Path $out "bin\$f")
+          }
+          Get-ChildItem -Recurse $out -Include *.dll | ForEach-Object { "{0,10}  {1}  {2}" -f $_.Length, $_.VersionInfo.FileVersion, $_.FullName.Substring($out.Length + 1) }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FERVOR_NAME }}
+          path: ${{ env.FERVOR_OUT }}
+          retention-days: 30
+          if-no-files-found: error
+
+  # With a release tag (a pushed fervor-* tag, or the `release` input): one
+  # GitHub release with both builds as zips, which anyone can download
+  # without signing in (artifacts need a sign-in).
+  release:
+    needs: build
+    if: github.ref_type == 'tag' || inputs.release != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd builds
+          for d in */; do d="${d%/}"; (cd "$d" && zip -qr "../$d.zip" .); done
+          ls -la
+          notes="Fervor build from ${GITHUB_SHA::8}. ${RELEASE_TAG}.zip is the build to play."
+          if [ -f "${RELEASE_TAG/fervor/fervor-tracy}.zip" ]; then
+            notes="$notes ${RELEASE_TAG/fervor/fervor-tracy}.zip is the profiling build for tools/fervor/profile.cmd."
+          fi
+          notes="$notes Install steps are in the README."
+          draft=""
+          if [ "${{ inputs.draft }}" = "true" ]; then draft="--draft --prerelease"; fi
+          # A draft of the same tag (an earlier test build) gives way to this one.
+          if [ "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$RELEASE_TAG" $draft \
+            --notes "$notes" \
+            ./*.zip

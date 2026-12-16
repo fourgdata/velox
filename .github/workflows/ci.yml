@@ -211,6 +211,21 @@ jobs:
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo test --locked --workspace
 
+      - name: Paint the F9 panels' pictures
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pictures"
+          LARP_PANEL_PICTURES="$RUNNER_TEMP/pictures" cargo test --locked -p larp-gpu --lib overlay::painted::tests::pictures -- --exact
+          ls -la "$RUNNER_TEMP/pictures"
+
+      - name: Upload the pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: panel-pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'
         run: cargo check --locked --workspace --features diagnostics
