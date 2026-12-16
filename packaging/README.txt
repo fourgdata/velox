@@ -47,7 +47,8 @@ shaders, when they need it) stays at the top right on every page.
                 shaders and frame rate; Copy puts the lines shown on the
                 clipboard.
 
-In the game: F9 performance panel, F10 settings menu.
+In the game: F9 performance panel (press again for the Fervor card: frame
+rate, lows, frame graph, GPU, CPU per thread and memory), F10 settings menu.
 
 FROM VELOX
 ----------

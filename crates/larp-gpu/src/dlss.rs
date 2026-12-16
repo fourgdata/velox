@@ -284,6 +284,14 @@ pub(crate) fn upscaler() -> u32 {
     })
 }
 
+/// The upscaler in a word, for the F9 card: DLSS, FSR, DittoSR, or `None` for the title's own.
+pub(crate) fn upscaler_label() -> Option<&'static str> {
+    match upscaler() {
+        OWN => None,
+        u => Some(name(u)),
+    }
+}
+
 /// DLSS or FSR answers as the title was last told, or as asked before it
 /// was told anything (for the settings menu).
 pub(crate) fn on() -> bool {

@@ -4616,6 +4616,12 @@ pub(crate) fn host_is_uma() -> bool {
     HOST_UMA.load(Ordering::Relaxed)
 }
 
+/// The host device if it has already been created (never creates it: the
+/// F9 card's painting thread reads the card's memory through it).
+pub(crate) fn host_if_made() -> Option<&'static Host> {
+    HOST.get().and_then(Option::as_ref)
+}
+
 /// Whether a host device has already been created and reports UMA (never
 /// initializes D3D12 prematurely).
 pub(crate) fn is_uma_if_ready() -> bool {
@@ -5179,12 +5185,21 @@ fn card_line(name: &str, vendor: u32, device: u32, driver: Option<u64>, own_mb: 
 
 /// Says [`card_line`] for the host device's adapter in the log's summary
 /// lines, and keeps it for the summary a crashed run ends with.
+/// The host card's name as the system gives it, once [`say_card`] has said it.
+static CARD_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The host card's name (the F9 card's GPU row), once the host device was made.
+pub(crate) fn card_name() -> Option<&'static str> {
+    CARD_NAME.get().map(String::as_str).filter(|name| !name.is_empty())
+}
+
 fn say_card(adapter: Option<&IDXGIAdapter3>) {
     // SAFETY: plain queries of a live adapter that fill our structures.
     let line = adapter.and_then(|adapter| unsafe {
         let desc = adapter.GetDesc1().ok()?;
         let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
         let name = String::from_utf16_lossy(&desc.Description[..end]);
+        let _ = CARD_NAME.set(name.trim().to_owned());
         let driver = adapter.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
         let mut own = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         let budget = adapter
@@ -18682,7 +18697,7 @@ impl Meter {
             [cpu, gpu, copy_ms, copy_mb, back_ms, back_mb, draws, dropped, indirect],
             busy,
         );
-        crate::overlay::perf::second(busy, copy_mb);
+        crate::overlay::perf::second(busy, copy_mb, draws);
         crate::hostmem::second();
         crate::sessionwatch::second(elapsed.as_secs_f64(), fps, gpu, draws);
         crate::discord::second(fps);

@@ -84,6 +84,14 @@ v1.3.1 gave 20 to 30 fps in the city.
   square tabs (the one shown in solid red), section names in red and Segoe UI
   throughout; the classic panel (M) has the same colours with "FERVOR" in its
   title. The frame rate in the performance panels (F9) is red.
+- **The Fervor card (F9):** F9 goes from the one-line panel to a card and then
+  off. The card shows the frame rate large, the frame time, the last minute's
+  average, 1 % and 0.1 % lows and best second, and a graph of the last frames'
+  times with the 30 and 60 fps lines; then the graphics card (its name, load,
+  time a frame, draws, and its memory by what uses it), the processor (its
+  name, a bar for each thread's load, and the game's share) and the memory
+  (the game's and the system's). The upscaler and frame generation sit in its
+  head. It is painted on a thread of its own, four times a second.
 - **Discord:** while the game runs, the player's Discord profile shows
   "Playing Fervor" with Fervor's logo, the console the game runs as, the frame
   rate and the time played. It talks only to the Discord app on the same PC;

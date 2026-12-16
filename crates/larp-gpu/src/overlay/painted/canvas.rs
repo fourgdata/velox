@@ -39,10 +39,12 @@ impl Face {
     }
 }
 
-/// Horizontal placement of a text.
+/// Horizontal placement of a text: `x` is its left end, its right end or its middle.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Align {
     Left,
+    Right,
+    Middle,
 }
 
 impl Canvas {
@@ -71,6 +73,35 @@ impl Canvas {
         p[3] = (255.0 * a + f32::from(p[3]) * keep).round() as u8;
     }
 
+    /// The size `text` is drawn at for `size` and `weight`, and its coverage (the text's own
+    /// width is the mask's less [`ROOM`]).
+    fn glyphs(&self, size: f32, weight: i32, text: &str) -> Option<(f32, std::rc::Rc<(u32, u32, Vec<u8>)>)> {
+        // (Bahnschrift's condensed figures look smaller than Verdana's labels at one size.)
+        let size = if weight >= 600 && size <= 18.0 * self.k {
+            size * FIGURES
+        } else {
+            size
+        };
+        GDI.with(|g| {
+            let mut g = g.borrow_mut();
+            let g = g.get_or_insert_with(Gdi::new);
+            // (As the settings menu: figures and headings in Bahnschrift, the rest in Verdana.)
+            g.choose(if weight >= 600 {
+                Face::Names
+            } else {
+                self.face
+            });
+            g.cached(size, weight, text)
+        })
+        .map(|found| (size, found))
+    }
+
+    /// How wide `text` is drawn at `size` and `weight` ([`Canvas::text`]).
+    pub fn measure(&self, size: f32, weight: i32, text: &str) -> f32 {
+        self.glyphs(size, weight, text)
+            .map_or(0.0, |(_, found)| found.0.saturating_sub(ROOM) as f32)
+    }
+
     /// `text` in Segoe UI of `size` pixels and `weight` (400 normal, 600 semibold, 700 bold),
     /// its cell's top at `y`; returns its width.
     #[allow(clippy::too_many_arguments)]
@@ -85,28 +116,15 @@ impl Canvas {
         align: Align,
         text: &str,
     ) -> f32 {
-        // (Bahnschrift's condensed figures look smaller than Verdana's labels at one size.)
-        let size = if weight >= 600 && size <= 18.0 * self.k {
-            size * FIGURES
-        } else {
-            size
-        };
-        let Some(found) = GDI.with(|g| {
-            let mut g = g.borrow_mut();
-            let g = g.get_or_insert_with(Gdi::new);
-            // (As the settings menu: figures and headings in Bahnschrift, the rest in Verdana.)
-            g.choose(if weight >= 600 {
-                Face::Names
-            } else {
-                self.face
-            });
-            g.cached(size, weight, text)
-        }) else {
+        let Some((size, found)) = self.glyphs(size, weight, text) else {
             return 0.0;
         };
         let (w, h, mask) = (found.0, found.1, &found.2);
+        let own = w.saturating_sub(ROOM) as f32;
         let x0 = match align {
             Align::Left => x,
+            Align::Right => x - own,
+            Align::Middle => x - own / 2.0,
         }
         .round() as i32;
         // (Bahnschrift's letters sit higher in their cell: the same middle as Segoe UI's.)
@@ -145,7 +163,154 @@ impl Canvas {
                 }
             }
         }
-        w as f32
+        own
+    }
+
+    /// A rectangle `w` by `h` at (`x`, `y`) with corners rounded by `r`, filled with `color` at
+    /// `alpha`, its edges smoothed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_rect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: [u8; 3], alpha: f32) {
+        self.round_rect_with(x, y, w, h, r, alpha, |_, _| color);
+    }
+
+    /// [`Canvas::round_rect`] with each pixel's colour from `color(fx, fy)`, its place across the
+    /// rectangle (0 to 1 each way).
+    #[allow(clippy::too_many_arguments)]
+    pub fn round_rect_with(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        r: f32,
+        alpha: f32,
+        color: impl Fn(f32, f32) -> [u8; 3],
+    ) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let r = r.clamp(0.0, w.min(h) / 2.0);
+        for py in y.floor() as i32..(y + h).ceil() as i32 {
+            for px in x.floor() as i32..(x + w).ceil() as i32 {
+                let cover = round_cover(px as f32 + 0.5, py as f32 + 0.5, x, y, w, h, r);
+                if cover > 0.0 {
+                    let c = color((px as f32 + 0.5 - x) / w, (py as f32 + 0.5 - y) / h);
+                    self.put(px, py, c, alpha * cover);
+                }
+            }
+        }
+    }
+
+    /// A line from (`x0`, `y0`) to (`x1`, `y1`), `width` thick with round ends, smoothed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: [u8; 3], alpha: f32) {
+        let half = width / 2.0;
+        let (left, right) = (x0.min(x1) - half - 1.0, x0.max(x1) + half + 1.0);
+        let (top, bottom) = (y0.min(y1) - half - 1.0, y0.max(y1) + half + 1.0);
+        for py in top.floor() as i32..bottom.ceil() as i32 {
+            for px in left.floor() as i32..right.ceil() as i32 {
+                let d = segment_distance(px as f32 + 0.5, py as f32 + 0.5, (x0, y0), (x1, y1));
+                let cover = (half + 0.5 - d).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    self.put(px, py, color, alpha * cover);
+                }
+            }
+        }
+    }
+
+    /// The polygon of `points` filled with `color` at `alpha` (even-odd), its edges smoothed by
+    /// sampling each pixel at sixteen places.
+    pub fn polygon(&mut self, points: &[(f32, f32)], color: [u8; 3], alpha: f32) {
+        if points.len() < 3 {
+            return;
+        }
+        let (mut left, mut top, mut right, mut bottom) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for &(x, y) in points {
+            (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x), bottom.max(y));
+        }
+        for py in top.floor() as i32..bottom.ceil() as i32 {
+            for px in left.floor() as i32..right.ceil() as i32 {
+                let mut inside = 0;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let at = (px as f32 + (sx as f32 + 0.5) / 4.0, py as f32 + (sy as f32 + 0.5) / 4.0);
+                        inside += usize::from(contains(points, at));
+                    }
+                }
+                if inside > 0 {
+                    self.put(px, py, color, alpha * inside as f32 / 16.0);
+                }
+            }
+        }
+    }
+}
+
+/// The room a text's coverage has past the text itself, at its right ([`Gdi::draw`]).
+const ROOM: u32 = 4;
+
+/// How much of the pixel whose middle is (`px`, `py`) the rounded rectangle covers (0 to 1).
+fn round_cover(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+    let dx = (px - (x + w / 2.0)).abs() - (w / 2.0 - r);
+    let dy = (py - (y + h / 2.0)).abs() - (h / 2.0 - r);
+    let outside = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - r;
+    (0.5 - outside).clamp(0.0, 1.0)
+}
+
+/// The distance from (`px`, `py`) to the segment from `a` to `b`.
+fn segment_distance(px: f32, py: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+    let length = vx * vx + vy * vy;
+    let t = if length > 0.0 {
+        (((px - a.0) * vx + (py - a.1) * vy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (px - (a.0 + t * vx)).hypot(py - (a.1 + t * vy))
+}
+
+/// Whether `at` is inside the polygon of `points` (even-odd).
+fn contains(points: &[(f32, f32)], at: (f32, f32)) -> bool {
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let (a, b) = (points[i], points[j]);
+        if (a.1 > at.1) != (b.1 > at.1) && at.0 < (b.0 - a.0) * (at.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::{contains, round_cover, segment_distance};
+
+    #[test]
+    fn a_rounded_rectangle_covers_its_inside_and_not_its_cut_corners() {
+        // Inside, outside, and the corner a radius of 4 cuts away.
+        assert_eq!(round_cover(5.0, 5.0, 0.0, 0.0, 10.0, 10.0, 4.0), 1.0);
+        assert_eq!(round_cover(12.0, 5.0, 0.0, 0.0, 10.0, 10.0, 4.0), 0.0);
+        assert_eq!(round_cover(0.3, 0.3, 0.0, 0.0, 10.0, 10.0, 4.0), 0.0);
+        // Half a pixel past an edge is half covered.
+        assert!((round_cover(10.0, 5.0, 0.0, 0.0, 10.0, 10.0, 0.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn segment_distance_is_to_the_nearest_point_of_the_segment() {
+        assert_eq!(segment_distance(5.0, 3.0, (0.0, 0.0), (10.0, 0.0)), 3.0);
+        assert_eq!(segment_distance(13.0, 4.0, (0.0, 0.0), (10.0, 0.0)), 5.0);
+        assert_eq!(segment_distance(1.0, 1.0, (0.0, 0.0), (0.0, 0.0)), 2f32.sqrt());
+    }
+
+    #[test]
+    fn contains_follows_the_even_odd_rule() {
+        let square = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        assert!(contains(&square, (5.0, 5.0)));
+        assert!(!contains(&square, (15.0, 5.0)));
+        let slanted = [(2.0, 0.0), (6.0, 0.0), (4.0, 10.0), (0.0, 10.0)];
+        assert!(contains(&slanted, (3.0, 5.0)));
+        assert!(!contains(&slanted, (5.5, 8.0)));
     }
 }
 
@@ -372,7 +537,7 @@ impl Gdi {
             // The picture's size once brought down (a little room right and under for what
             // reaches past the text's own), and the large one that gives it.
             let (w, h) = (
-                ((sz.cx.max(1) as u32).div_ceil(times) + 4).min(self.bw / times),
+                ((sz.cx.max(1) as u32).div_ceil(times) + ROOM).min(self.bw / times),
                 ((sz.cy.max(1) as u32).div_ceil(times) + 2).min(self.bh / times),
             );
             let (lw, lh) = (w * times, h * times);
