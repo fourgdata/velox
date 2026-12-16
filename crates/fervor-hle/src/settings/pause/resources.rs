@@ -4,6 +4,9 @@
 use std::{ops::Range, sync::OnceLock};
 
 pub(super) const PREFIX_LEN: usize = 4096;
+/// The added row's text key and the event its link sends.
+pub(super) const LABEL: &str = "FERVOR_PAUSE_SETTINGS";
+pub(super) const OPEN_EVENT: &str = "FERVOR_OPEN_SETTINGS";
 
 pub(super) struct Resource {
     prefix: &'static str,
@@ -74,7 +77,7 @@ fn screen(source: &[u8]) -> Vec<u8> {
             (44_918..44_948, "PREFAB_List_Item_FervorSettings", true),
             (46_404..46_423, "index_game", true),
             (46_897..46_922, "index_game_focus", true),
-            (48_906..48_922, "FERVOR_PAUSE_SETTINGS", true),
+            (48_906..48_922, LABEL, true),
         ],
     );
     let (before, after) = source.split_at(49_476);
@@ -95,7 +98,7 @@ fn flow(source: &[u8]) -> Vec<u8> {
         8_026..8_187,
         &[
             (8_044..8_063, "fervor_settings_event", true),
-            (8_111..8_125, "FERVOR_OPEN_SETTINGS", true),
+            (8_111..8_125, OPEN_EVENT, true),
         ],
     );
     let return_link = clone_object(source, 5_436..5_540, &[(5_454..5_460, "next", false)]);
@@ -157,15 +160,15 @@ mod tests {
         let expected = [
             &source[..49_476],
             &source[42_533..43_104],
-            b"\x11\0\0\0to_fervor_settings\0",
+            b"\x13\0\0\0to_fervor_settings\0",
             &source[43_120..44_918],
-            b"\x1e\0\0\0PREFAB_List_Item_FervorSettings\0",
+            b"\x20\0\0\0PREFAB_List_Item_FervorSettings\0",
             &source[44_948..46_404],
             b"\x0b\0\0\0index_game\0",
             &source[46_423..46_897],
             b"\x11\0\0\0index_game_focus\0",
             &source[46_922..48_906],
-            b"\x14\0\0\0FERVOR_PAUSE_SETTINGS\0",
+            b"\x16\0\0\0FERVOR_PAUSE_SETTINGS\0",
             &source[48_922..49_476],
             &source[49_476..],
         ]
@@ -188,15 +191,15 @@ mod tests {
         let expected = [
             &source[..3_983],
             &source[3_909..3_919],
-            b"\x10\0to_fervor_settings",
+            b"\x12\0to_fervor_settings",
             &source[3_932..3_958],
-            b"\x14\0\0\0fervor_settings_event\0",
+            b"\x16\0\0\0fervor_settings_event\0",
             &source[3_975..3_983],
             &source[3_983..10_323],
             &source[8_026..8_044],
-            b"\x14\0\0\0fervor_settings_event\0",
+            b"\x16\0\0\0fervor_settings_event\0",
             &source[8_063..8_111],
-            b"\x13\0\0\0FERVOR_OPEN_SETTINGS\0",
+            b"\x15\0\0\0FERVOR_OPEN_SETTINGS\0",
             &source[8_125..8_187],
             &source[5_436..5_454],
             b"\x04\0next",

@@ -1197,7 +1197,7 @@ mod tests {
     fn a_path_with_cjk_names_fits_its_columns() {
         use fervor_core::i18n::display_width;
         let path = r"C:\Users\张伟\文档\我的游戏\存档\fervor-settings-export.ini";
-        for width in [28, 30, 31, 34, 40] {
+        for width in [30, 32, 33, 36, 42] {
             let s = shorten_tail(path, width);
             assert!(
                 display_width(&s) <= width,

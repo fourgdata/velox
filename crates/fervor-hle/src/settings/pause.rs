@@ -12,8 +12,10 @@ use fervor_loader::{
 };
 
 // Series 1.0.2.1: the pause menu's own resources, found by content hash.
-const OPEN_FERVOR_SETTINGS: u32 = 0xb7feaa4a;
-const LABEL_KEY: u32 = 0x53860577;
+// The added row's event and text key, by the names `resources` gives them:
+// the title looks both up by their hash.
+const OPEN_FERVOR_SETTINGS: u32 = crate::namehash::joaat(resources::OPEN_EVENT);
+const LABEL_KEY: u32 = crate::namehash::joaat(resources::LABEL);
 // The stock pause row's PM_INDX_SET text key, resolved by the game's language.
 const SETTINGS_LABEL_KEY: u32 = 0x2226fb22;
 static LABELS: Mutex<Vec<std::ffi::CString>> = Mutex::new(Vec::new());
@@ -275,6 +277,13 @@ fn takes_event(event: u32) -> bool {
 mod tests {
     use super::*;
     use std::ffi::CStr;
+
+    #[test]
+    fn the_row_keys_hash_the_names_the_resources_give() {
+        // The values the title computes for the two names.
+        assert_eq!(OPEN_FERVOR_SETTINGS, 0xa6f8_4e7b);
+        assert_eq!(LABEL_KEY, 0xe9aa_d467);
+    }
 
     #[test]
     fn pause_label_follows_the_titles_translation() {

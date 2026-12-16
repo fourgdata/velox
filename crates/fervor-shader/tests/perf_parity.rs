@@ -297,17 +297,19 @@ fn wave32_and_wave64_dxil_parity() {
     // The compute fixtures take their raw views through a table (a
     // RootType::Table UAV), so the t253 shift (#6328) adds one t253 load
     // per view and their DXIL grows; the pixel fixtures have no tabled raw
-    // view and are unchanged. Regenerated with the t253 fix, not before it.
+    // view and are unchanged. Regenerated with the t253 fix, not before it,
+    // and again when the module's producer name became "fervor" (4 bytes
+    // more in each).
     const EXPECTED: &[(&str, usize, &str)] = &[
-        ("cs_w32_loop", 2608, "cbfe74d558dc327bd4741ee6f91d80d5b6c4ef48e1deb6c0661fbfc0a70f3786"),
-        ("cs_w32_skip_join", 2892, "8265415e8fff082b685a277b176c26ea7b23fabfc84c8e6cf41644154941a396"),
-        ("cs_w64_skip_join_h32", 2868, "aad13a7837844adc312b7beb754a0bd1636d441bf1da1971283950bb6634c096"),
-        ("cs_w64_skip_join_h64", 2884, "4f20a8ebfa80a58b85a64c1d01ce97d695b6ab5b4a28e1a4f4c298270ed3b9ac"),
-        ("cs_w64_early_out_h32", 2844, "7390714cee4056768e6f6ed11af0c83d7da61ad90a3403c9307c96023e879828"),
-        ("cs_w32_large", 5300, "3973e97b70d6e127919a0e5394c6a36e1c1beb3c434bfde56d6aeb6eb9145d47"),
-        ("cs_w64_large_h32", 3920, "5c1bcfe406a4ea8b1c47a5e7deb6a321c10b7d2a35d77eac17fe79d249a9253d"),
-        ("ps_w32_lane", 1490, "cf05ef3807229852d1c12e720467ebf4c373add6c2691b7430f4629733faf84d"),
-        ("ps_w64_lane", 1498, "b150d01cc63218a0db163038fd252741129f49c991ec751ff7f482e2f9f6064b"),
+        ("cs_w32_loop", 2612, "60b52e8cd2864f348fcfd538a97b8f78ebba5b74e8027660b165598ec5a259d7"),
+        ("cs_w32_skip_join", 2896, "bc8517536bf3ecd489f0c22bac0f70e8252d77f8832e6844bdc29dee8ac8913b"),
+        ("cs_w64_skip_join_h32", 2872, "7f750b84361e14db13a32574b32db6bf81e54c79fc667e04c0777e229e10870a"),
+        ("cs_w64_skip_join_h64", 2888, "e7c11a1510b02567c6bfb28645520a85cc4452227b65d525e877ad988c62a2b8"),
+        ("cs_w64_early_out_h32", 2848, "a4262b90c75f25790218dfb82ad0f915e228869365fdc4a417dbadcd27914d25"),
+        ("cs_w32_large", 5304, "cb641c421535960229ef2e011df037a54df4a61be143ecd94932bf649cdf01c5"),
+        ("cs_w64_large_h32", 3924, "fbc29bc954b8c9f778ebc7c048e8a33fe04c03485c4b31235f5494aaac5b51a4"),
+        ("ps_w32_lane", 1494, "edf1045504875f1ce1fe6e936190383d56859abd864b97d504c03f5d78a1afbe"),
+        ("ps_w64_lane", 1502, "4eca6049dbd8d5a8f8e34aa74f002ec8e57b2554fa88ae207d9228a09aa26c7c"),
     ];
     let mut failures = Vec::new();
     for ((name, host_wave, native, osg1), &(exp_name, exp_len, exp_hash)) in
