@@ -414,9 +414,10 @@ fn compact(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
         p.text(x + w + 2.0, mid + 8.0, 8.0, 400, DIM, Align::Left, "ms");
     }
 
-    // The last frames' times.
-    let (y, gh) = (72.0, 36.0);
-    graph(p, &f.graph, PAD, y, inner, gh);
+    // The last frames' times, with the 30 fps line the game is made for (the 60 fps one would sit
+    // too close to it on a graph this short).
+    let (y, gh) = (72.0, 40.0);
+    graph(p, &f.graph, PAD, y, inner, gh, &[(MS_30, "30")]);
     let y = y + gh;
 
     // The PC: the card's load, the game's share of the processor, the card's memory and the
@@ -497,7 +498,7 @@ fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
     // The last frames' times.
     let y = 122.0;
     let gh = 52.0;
-    graph(p, &f.graph, PAD, y, inner, gh);
+    graph(p, &f.graph, PAD, y, inner, gh, &[(MS_60, "60"), (MS_30, "30")]);
     let mut y = y + gh + 14.0;
 
     // The card.
@@ -514,14 +515,16 @@ fn body(p: &mut Pen, f: &Figures, right: f32, inner: f32) -> f32 {
 }
 
 /// The graph of the last frames' times in the box at (`x`, `y`), `w` by `h`: a line, the ground
-/// under it shaded, frames half again as long as the median marked, and the 30 and 60 fps lines.
-fn graph(p: &mut Pen, frames: &[f32], x: f32, y: f32, w: f32, h: f32) {
+/// under it shaded, frames half again as long as the median marked, and `lines` (a frame time and
+/// its name) dashed.
+#[allow(clippy::too_many_arguments)]
+fn graph(p: &mut Pen, frames: &[f32], x: f32, y: f32, w: f32, h: f32, lines: &[(f32, &str)]) {
     p.rect(x, y, w, h, 6.0, [0, 0, 0], 0.35);
     let (left, top, gw, gh) = (x + 6.0, y + 6.0, w - 12.0, h - 12.0);
     let longest = frames.iter().copied().fold(0.0f32, f32::max);
     let scale = (longest * 1.1).max(MS_30 * 1.5);
     let y_of = |ms: f32| top + gh - (ms / scale).clamp(0.0, 1.0) * gh;
-    for (ms, name) in [(MS_60, "60"), (MS_30, "30")] {
+    for &(ms, name) in lines {
         let at = y_of(ms);
         let mut dx = 0.0;
         while dx < gw - 16.0 {
