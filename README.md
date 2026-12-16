@@ -52,13 +52,14 @@ against that baseline with `tools/frame-report/frame_report.py`.
   `LARP_OPT_RECORD_PRIORITY`, on by default in Velox), and its threads flush
   denormal floats to zero, which spares the CPU's slow path for them
   (`LARP_DENORMALS=keep` turns it off).
-- **Deferred command lists:** the game's command-list calls only write their
-  arguments down, and Velox's own threads translate them for Direct3D 12,
-  bound to the P-cores, so the game's threads go back to the game sooner
-  (LarpCity's `LARP_DEFER_LISTS`, on by default in Velox). Copies of buffers
-  no longer wait for the card's render-target and depth work to drain
-  (LarpCity's `LARP_SCOPED_COPY_BARRIER`, on by default in Velox). Either
-  can be turned off with `=0` in `extra.env`.
+- **Deferred command lists (opt-in):** the game's command-list calls only
+  write their arguments down, and Velox's own threads translate them for
+  Direct3D 12, bound to the P-cores, so the game's threads go back to the
+  game sooner (LarpCity's `LARP_DEFER_LISTS`). Copies of buffers no longer
+  wait for the card's render-target and depth work to drain (LarpCity's
+  `LARP_SCOPED_COPY_BARRIER`). Velox 0.7.0 turned both on; from 0.7.1 they
+  are off again while a texture and model corruption seen on 0.7.0 is
+  looked into. Either can be turned on with `=1` in `extra.env`.
 - **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
   game and the pages it read while the pipelines were made stayed counted as
   RAM in use for the whole session (gigabytes on a large cache). Velox gives

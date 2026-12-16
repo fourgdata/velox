@@ -31,16 +31,17 @@ const OLDER_ENGINE_EXE: &str = "larp.exe";
 /// in a heap of their own (LarpCity #3285: on the NVIDIA driver a committed
 /// one takes three times its size of card memory). `LARP_OPT_RECORD_PRIORITY`:
 /// the threads that record the command lists raised to the title's job
-/// threads' priority (LarpCity #6004); with deferred lists those are the
-/// translating threads. `LARP_DEFER_LISTS`: the title's list calls are
-/// written down and translated by the engine's own threads (LarpCity #6273).
-/// `LARP_SCOPED_COPY_BARRIER`: buffer copies no longer drain render-target
-/// and depth work (LarpCity #6560).
-const VELOX_DEFAULTS: [(&str, &str); 4] = [
+/// threads' priority (LarpCity #6004).
+///
+/// Velox 0.7.0 also turned on `LARP_DEFER_LISTS` (LarpCity #6273) and
+/// `LARP_SCOPED_COPY_BARRIER` (LarpCity #6560). 0.7.1 leaves both at the
+/// engine's default (off) again: a fresh 0.7.0 install showed a model with a
+/// wrong texture and one with most of its head missing, and these two were
+/// the only default changes in how lists are recorded. `extra.env` can still
+/// turn either on (`=1`).
+const VELOX_DEFAULTS: [(&str, &str); 2] = [
     ("LARP_COMMITTED_RT_PLACED_TEST", "1"),
     ("LARP_OPT_RECORD_PRIORITY", "1"),
-    ("LARP_DEFER_LISTS", "1"),
-    ("LARP_SCOPED_COPY_BARRIER", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
