@@ -213,9 +213,25 @@ fn game_command(root: &Path, s: &Settings, log: &Path) -> Result<Command, String
     Ok(cmd)
 }
 
+/// The value of `FERVOR_SAFE_MODE` the Play page's "Start in Safe Mode" box
+/// gives: the engine's light Safe Mode (no mods, no frame generation,
+/// windowed), with the normal shaders, budgets and console kept.
+pub const SAFE_MODE_BOX: &str = "recovery";
+
+/// The command to play with `s`: the game's command, and the light Safe
+/// Mode while the box is ticked. It is set last, so it wins over a
+/// `FERVOR_SAFE_MODE` line in `extra.env`.
+fn play_command(root: &Path, s: &Settings, log: &Path) -> Result<Command, String> {
+    let mut cmd = game_command(root, s, log)?;
+    if s.safe_mode {
+        cmd.env("FERVOR_SAFE_MODE", SAFE_MODE_BOX);
+    }
+    Ok(cmd)
+}
+
 pub fn start(root: &Path, s: &Settings) -> Result<Running, String> {
     let log = root.join("logs").join("play.log");
-    let child = game_command(root, s, &log)?
+    let child = play_command(root, s, &log)?
         .spawn()
         .map_err(|e| format!("Could not start the engine: {e}"))?;
     Ok(Running { child, log })
@@ -265,6 +281,38 @@ mod tests {
         assert!(!safe_mode_next(&root));
         // Nothing to remove is not an error.
         skip_safe_mode(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The box gives play starts the light Safe Mode, over `extra.env`, and
+    /// never a shader preparing run.
+    #[test]
+    fn the_safe_mode_box_reaches_play_starts_only() {
+        let root = temp("box");
+        let game = root.join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), "").unwrap();
+        fs::write(root.join("game-dir.txt"), game.display().to_string()).unwrap();
+        fs::create_dir_all(root.join("bin")).unwrap();
+        fs::write(root.join("bin").join(ENGINE_EXE), "").unwrap();
+        fs::write(root.join("extra.env"), "FERVOR_SAFE_MODE=0\n").unwrap();
+        let log = root.join("logs").join("play.log");
+        let safe = |cmd: &Command| {
+            cmd.get_envs()
+                .filter(|(n, _)| *n == "FERVOR_SAFE_MODE")
+                .last()
+                .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        let ticked = Settings {
+            safe_mode: true,
+            ..Settings::default()
+        };
+        assert_eq!(safe(&play_command(&root, &ticked, &log).unwrap()).as_deref(), Some(SAFE_MODE_BOX));
+        assert_eq!(safe(&game_command(&root, &ticked, &log).unwrap()).as_deref(), Some("0"));
+        assert_eq!(
+            safe(&play_command(&root, &Settings::default(), &log).unwrap()).as_deref(),
+            Some("0")
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

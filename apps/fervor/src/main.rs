@@ -449,8 +449,13 @@ impl App {
         } else {
             "mods off".to_owned()
         };
+        let safe = if s.safe_mode || launch::safe_mode_next(&self.root) {
+            "  ·  Safe Mode"
+        } else {
+            ""
+        };
         format!(
-            "{console}  ·  {output}  ·  {} fps cap\nStreaming {stream}  ·  {mods}",
+            "{console}  ·  {output}  ·  {} fps cap\nStreaming {stream}  ·  {mods}{safe}",
             s.frame_rate
         )
     }
@@ -867,9 +872,7 @@ impl App {
                     }
                 });
             });
-            if !running && !busy {
-                self.safe_mode_note(ui);
-            }
+            self.safe_mode_box(ui, !running && !busy);
             if !ready {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -1724,9 +1727,74 @@ impl App {
         }
     }
 
+    /// The Play page's "Start in Safe Mode" box. Ticked while the setting
+    /// is on, and by itself when the last game did not close normally (the
+    /// crash marker makes the next start a Safe Mode one); unticking it
+    /// then also removes the marker. Saved at once, as the Mods switch is.
+    fn safe_mode_box(&mut self, ui: &mut egui::Ui, enabled: bool) {
+        let marker = launch::safe_mode_next(&self.root);
+        let mut on = self.settings.safe_mode || marker;
+        ui.add_space(8.0);
+        let changed = ui
+            .add_enabled(enabled, egui::Checkbox::new(&mut on, "Start in Safe Mode"))
+            .changed();
+        if changed {
+            self.settings.safe_mode = on;
+            self.saved.safe_mode = on;
+            let removed = if on || !marker {
+                Ok(())
+            } else {
+                launch::skip_safe_mode(&self.root)
+            };
+            self.note = match (config::save(&self.root, &self.saved), removed) {
+                (Err(e), _) => format!("Could not save fervor.ini: {e}"),
+                (_, Err(e)) => format!("Could not remove the crash marker: {e}"),
+                _ if on => "Every start is in Safe Mode until you untick the box.".to_owned(),
+                _ => "The next start is a normal one.".to_owned(),
+            };
+        }
+        let marker = launch::safe_mode_next(&self.root);
+        let (text, color) = if marker && !self.settings.safe_mode {
+            (
+                "Ticked by itself: the game did not close normally last time, so the next start is in Safe Mode. Untick it to start normally.",
+                WARN,
+            )
+        } else if self.settings.safe_mode {
+            (
+                "Every start until you untick it: no mods, no frame generation, windowed. Shaders, budgets and console stay as they are.",
+                WARN,
+            )
+        } else {
+            (
+                "For when the game will not start or keeps crashing: no mods, no frame generation, windowed.",
+                WEAK,
+            )
+        };
+        ui.label(RichText::new(text).small().color(color));
+    }
+
     /// Says when the next start is in Safe Mode (the last game did not close
-    /// normally), and lets the player start normally instead.
+    /// normally, or the Play page's box is ticked), and lets the player
+    /// start normally instead.
     fn safe_mode_note(&mut self, ui: &mut egui::Ui) {
+        if self.settings.safe_mode {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    WARN,
+                    "Start in Safe Mode is ticked on the Play page, so mods do not load.",
+                );
+                if ui.button("Untick it").clicked() {
+                    self.settings.safe_mode = false;
+                    self.saved.safe_mode = false;
+                    self.note = match config::save(&self.root, &self.saved) {
+                        Ok(()) => "Safe Mode is off for the next start.".to_owned(),
+                        Err(e) => format!("Could not save fervor.ini: {e}"),
+                    };
+                }
+            });
+            return;
+        }
         if !launch::safe_mode_next(&self.root) {
             return;
         }

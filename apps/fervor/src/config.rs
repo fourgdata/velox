@@ -58,6 +58,11 @@ pub struct Settings {
     pub discord: bool,
     /// The engine loads the mods in `mods\` (`crate::mods`).
     pub mods: bool,
+    /// "Start in Safe Mode" on the Play page: every start from the launcher
+    /// is the engine's light Safe Mode (`FERVOR_SAFE_MODE=recovery`: no mods,
+    /// no frame generation, windowed) until it is unticked. Given to play
+    /// starts only, never to a shader preparing run (`crate::launch`).
+    pub safe_mode: bool,
 }
 
 impl Default for Settings {
@@ -76,6 +81,7 @@ impl Default for Settings {
             traffic: None,
             discord: true,
             mods: true,
+            safe_mode: false,
         }
     }
 }
@@ -231,6 +237,7 @@ fn apply(s: &mut Settings, key: &str, v: &str) {
         "traffic_density" => s.traffic = density_of(v),
         "discord" => s.discord = on(v),
         "mods" => s.mods = on(v),
+        "safe_mode" => s.safe_mode = on(v),
         _ => {}
     }
 }
@@ -298,6 +305,7 @@ pub fn render(s: &Settings) -> String {
         ),
         format!("discord = {}", u8::from(s.discord)),
         format!("mods = {}", u8::from(s.mods)),
+        format!("safe_mode = {}", u8::from(s.safe_mode)),
     ];
     lines.join("\r\n") + "\r\n"
 }
@@ -384,6 +392,7 @@ mod tests {
             traffic: Some(50),
             discord: false,
             mods: false,
+            safe_mode: true,
         };
         let mut back = Settings::default();
         for (k, v) in ini_pairs(&render(&s)) {

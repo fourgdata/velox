@@ -4,6 +4,11 @@
 //! budgets, so a title that crashed with them can be told from one that
 //! cannot start here at all.
 //!
+//! `FERVOR_SAFE_MODE=recovery` (the launcher's "Start in Safe Mode" box)
+//! asks for the lighter start a crash marker gives
+//! ([`Plan::from_previous_crash`]): the same overrides, with the normal
+//! pipeline cache, budgets and console kept.
+//!
 //! [`plan`] is pure: it decides the overrides, budgets and console from
 //! what was asked and what the command line already gave, so every choice
 //! is testable without touching the process' environment. [`apply`] puts
@@ -60,6 +65,10 @@ pub struct Plan {
     /// Safe Mode is on because the previous run of this executable did not
     /// exit cleanly (the crash marker in the cache).
     pub from_previous_crash: bool,
+    /// The light Safe Mode of [`Plan::from_previous_crash`] was asked for
+    /// with the launcher's box (`FERVOR_SAFE_MODE=recovery`), not by a crash
+    /// marker ([`Plan::from_launcher_box`]).
+    pub from_launcher_box: bool,
     /// OptiScaler beside `fervor-engine.exe`, which Safe Mode cannot turn off
     /// ([`Plan::with_optiscaler`]).
     pub optiscaler: Option<OptiScalerBeside>,
@@ -136,6 +145,14 @@ impl Plan {
         self
     }
 
+    /// Says the light start of [`Plan::from_previous_crash`] was asked for
+    /// with the launcher's "Start in Safe Mode" box
+    /// (`FERVOR_SAFE_MODE=recovery`), so the banner gives that reason.
+    pub fn from_launcher_box(mut self) -> Self {
+        self.from_launcher_box = true;
+        self
+    }
+
     /// Says OptiScaler is beside `fervor-engine.exe` (`beside`), so the banner names
     /// it among what Safe Mode leaves alone.
     pub fn with_optiscaler(mut self, beside: Option<OptiScalerBeside>) -> Self {
@@ -164,7 +181,8 @@ pub struct Requests {
 }
 
 /// [`Requests`] for `--safe`, `--safe-strict`, the environment's
-/// [`from_env`] pair and whether the crash marker asks for Safe Mode.
+/// [`from_env`] pair and whether the crash marker (or the launcher's box,
+/// [`asks_recovery`]) asks for the light Safe Mode.
 pub fn requests(
     cli_safe: bool,
     cli_strict: bool,
@@ -213,6 +231,19 @@ pub fn refuses_auto(safe: Option<&str>) -> bool {
 /// [`refuses_auto`] from the process' environment.
 pub fn refuses_auto_from_env() -> bool {
     refuses_auto(std::env::var("FERVOR_SAFE_MODE").ok().as_deref())
+}
+
+/// Whether `FERVOR_SAFE_MODE` is `recovery` (in any case, with surrounding
+/// whitespace): the launcher's "Start in Safe Mode" box. It asks for the
+/// light start a crash marker gives ([`Plan::from_previous_crash`]), not
+/// for the full Safe Mode of `1`.
+pub fn asks_recovery(safe: Option<&str>) -> bool {
+    safe.is_some_and(|v| v.trim().eq_ignore_ascii_case("recovery"))
+}
+
+/// [`asks_recovery`] from the process' environment.
+pub fn recovery_from_env() -> bool {
+    asks_recovery(std::env::var("FERVOR_SAFE_MODE").ok().as_deref())
 }
 
 fn is_on(value: Option<&str>) -> bool {
@@ -442,6 +473,7 @@ pub fn plan(safe: bool, strict: bool, cache_dir: &Path, given: Given) -> Plan {
             left_alone: Vec::new(),
             given,
             from_previous_crash: false,
+            from_launcher_box: false,
             optiscaler: None,
         };
     }
@@ -513,6 +545,7 @@ pub fn plan(safe: bool, strict: bool, cache_dir: &Path, given: Given) -> Plan {
         left_alone,
         given,
         from_previous_crash: false,
+        from_launcher_box: false,
         optiscaler: None,
     }
 }
@@ -548,12 +581,21 @@ pub fn banner(plan: &Plan) -> String {
         "SAFE MODE: crash-recovery overrides for this run only\n"
     });
     if plan.from_previous_crash {
-        text.push_str(
-            "  reason                        the previous run of this executable ended without a clean exit (crash marker)\n",
-        );
-        text.push_str(
-            "  refuse automatic Safe Mode    set FERVOR_SAFE_MODE=0 before the next start\n",
-        );
+        if plan.from_launcher_box {
+            text.push_str(
+                "  reason                        asked for with the launcher's Start in Safe Mode box (FERVOR_SAFE_MODE=recovery)\n",
+            );
+            text.push_str(
+                "  start normally                untick Start in Safe Mode in the launcher before the next start\n",
+            );
+        } else {
+            text.push_str(
+                "  reason                        the previous run of this executable ended without a clean exit (crash marker)\n",
+            );
+            text.push_str(
+                "  refuse automatic Safe Mode    set FERVOR_SAFE_MODE=0 before the next start\n",
+            );
+        }
         if !plan.strict {
             match (plan.stream_budget, plan.card_budget) {
                 (None, None) => text.push_str(
@@ -666,6 +708,35 @@ mod tests {
         // The same string, read as a request: `0` asks for no Safe Mode.
         assert_eq!(env_flags(Some("0"), None), (false, false));
         assert_eq!(env_flags(Some("0"), Some("1")), (true, true));
+    }
+
+    /// The launcher's "Start in Safe Mode" box (`FERVOR_SAFE_MODE=recovery`)
+    /// gives the light start a crash marker gives, under its own reason.
+    #[test]
+    fn the_launchers_box_asks_for_the_light_start() {
+        assert!(asks_recovery(Some("recovery")));
+        assert!(asks_recovery(Some(" Recovery ")));
+        assert!(!asks_recovery(None));
+        assert!(!asks_recovery(Some("1")));
+        // Neither the full Safe Mode nor a refusal of the marker's.
+        assert_eq!(env_flags(Some("recovery"), None), (false, false));
+        assert!(!refuses_auto(Some("recovery")));
+
+        let r = requests(false, false, false, false, true);
+        assert!(r.safe_requested && !r.safe_asked && !r.strict_requested);
+        let p = plan(r.safe_requested, r.strict_requested, &cache(), Given::default())
+            .from_previous_crash(r.safe_asked)
+            .from_launcher_box();
+        assert_eq!(value(&p, "FERVOR_NO_MODS"), Some("1"));
+        assert_eq!(value(&p, "FERVOR_FRAME_GENERATION"), Some("off"));
+        assert_eq!(value(&p, "FERVOR_DISPLAY_MODE"), Some("windowed"));
+        assert!(p.keeps_the_normal_pipeline_cache());
+        assert_eq!(value(&p, WARM_MANIFEST_VAR), Some("0"));
+        assert_eq!((p.console, p.stream_budget, p.card_budget), (None, None, None));
+        let text = banner(&p);
+        assert!(text.contains("Start in Safe Mode box"), "{text}");
+        assert!(!text.contains("crash marker"), "{text}");
+        assert!(!text.contains("FERVOR_SAFE_MODE=0"), "{text}");
     }
 
     fn cache() -> PathBuf {

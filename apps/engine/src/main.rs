@@ -397,11 +397,15 @@ fn main() -> Result<()> {
                 );
             }
             let previous_crash = marker_asked && !auto_refused;
+            // `FERVOR_SAFE_MODE=recovery`, the launcher's "Start in Safe
+            // Mode" box: the same light start the marker gives.
+            let launcher_box = safe_mode::recovery_from_env();
+            let light = previous_crash || launcher_box;
             let safe_mode::Requests {
                 safe_requested,
                 strict_requested,
                 safe_asked,
-            } = safe_mode::requests(safe, safe_strict, env_safe, env_strict, previous_crash);
+            } = safe_mode::requests(safe, safe_strict, env_safe, env_strict, light);
             let (console, stream_budget, card_budget) = if safe_requested {
                 let mut plan = safe_mode::plan(
                     safe_requested,
@@ -409,8 +413,11 @@ fn main() -> Result<()> {
                     &cache_dir,
                     safe_mode::Given { console, stream_budget, card_budget },
                 );
-                if previous_crash {
+                if light {
                     plan = plan.from_previous_crash(safe_asked);
+                }
+                if launcher_box && !previous_crash {
+                    plan = plan.from_launcher_box();
                 }
                 let optiscaler = fgtools::found()
                     .optiscaler
