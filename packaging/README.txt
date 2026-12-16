@@ -32,8 +32,9 @@ shaders, when they need it) stays at the top right on every page.
   Mods tab      Velox comes without mods: download the ones you want, then add
                 their files or their .zip here (or drop them on the window).
                 Turn each mod on or off, or all of them at once.
-  Builds tab    Check for updates, and switch between the normal build and the
-                profiling build (for measuring where time goes).
+  Builds tab    Check for updates, and switch between the builds you have. A
+                profiling build (for measuring where time goes) is only
+                made when one is needed; releases carry the normal build.
   Console tab   The game's log as it is written, with filters for warnings,
                 shaders and frame rate; Copy puts the lines shown on the
                 clipboard.

@@ -1,8 +1,9 @@
 # Records where Velox's CPU time goes while the game runs, with the Tracy
 # profiler's command-line tools, and writes a per-zone CSV next to this script.
 #
-# Use it with the PROFILING build of Velox (velox-tracy-*, Builds tab of
-# Velox.exe), whose engine carries Tracy zones. A normal build gathers nothing.
+# Use it with the PROFILING build of Velox (velox-tracy-*, made by the release
+# workflow with its tracy input set; Builds tab of Velox.exe), whose engine
+# carries Tracy zones. A normal build gathers nothing.
 #
 #   1. Start the game from Velox.exe and load into the world.
 #   2. Run profile.cmd (beside this script, or Record a profile on the Builds
