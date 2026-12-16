@@ -587,7 +587,9 @@ static HUD_LOG: LazyLock<bool> = LazyLock::new(|| {
 /// A puzzle played with both sticks (the car door's lock shows a dial for each,
 /// with the left stick's and the right stick's icons) counts as a stick puzzle
 /// while icons of both sticks' moves are on screen
-/// ([`fervor_game::prompts::stick_icons_shown`]). `FERVOR_STICK_PUZZLE=0` turns that off.
+/// ([`fervor_game::prompts::stick_icons_shown`]); one played with the right stick
+/// alone (the other car door lock) once the right stick's icons alone have been on
+/// screen for [`RIGHT_ALONE_US`]. `FERVOR_STICK_PUZZLE=0` turns that off.
 static STICK_PUZZLE: LazyLock<bool> = LazyLock::new(|| {
     !std::env::var("FERVOR_STICK_PUZZLE")
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
@@ -597,6 +599,12 @@ static STICK_PUZZLE: LazyLock<bool> = LazyLock::new(|| {
 static STICKS_LOGGED: AtomicU8 = AtomicU8::new(0);
 /// A puzzle's HUD component was shown at the last check.
 static PUZZLE_SHOWN: AtomicBool = AtomicBool::new(false);
+/// When the right stick's icons came on screen with none of the left stick's (µs since
+/// [`START`]; 0: not so at the last check).
+static RIGHT_ALONE_SINCE_US: AtomicU64 = AtomicU64::new(0);
+/// How long the right stick's icons alone are on screen before they count as a puzzle: a
+/// prompt that names the right stick for a moment leaves the mouse on the camera.
+const RIGHT_ALONE_US: u64 = 300_000;
 /// When the HUD was last checked (µs since [`START`]).
 static HUD_CHECKED_US: AtomicU64 = AtomicU64::new(0);
 const HUD_CHECK_US: u64 = 50_000;
@@ -661,11 +669,12 @@ pub fn refresh_hud_watch() {
         return;
     }
     let sticks = fervor_game::prompts::stick_icons_shown();
+    let right_alone = right_alone_long_enough(sticks, now);
     // SAFETY: `IMAGE_BASE` is set only for the known build; `hud_table` checks the
     // manager and the table before anything is read through them.
     let shown = unsafe {
         !hud_paused(base)
-            && ((by_icons && sticks == [true, true])
+            && ((by_icons && (sticks == [true, true] || right_alone))
                 || hud_table(base).is_some_and(|(entries, count)| {
                     PUZZLE_HUDS
                         .iter()
@@ -676,6 +685,8 @@ pub fn refresh_hud_watch() {
     if PUZZLE_SHOWN.swap(shown, Ordering::Relaxed) != shown {
         tracing::info!(
             shown,
+            left_stick_icons = sticks[0],
+            right_stick_icons = sticks[1],
             "mouse: a stick puzzle is {}",
             if shown { "on screen: the mouse places the right stick, the camera stays" } else { "gone" }
         );
@@ -688,6 +699,24 @@ pub fn refresh_hud_watch() {
         // SAFETY: as above.
         unsafe { log_hud_changes(base, now) };
     }
+}
+
+/// Whether the right stick's icons have been on screen with none of the left stick's for
+/// [`RIGHT_ALONE_US`] by `now` (checked by [`refresh_hud_watch`], one thread).
+fn right_alone_long_enough(sticks: [bool; 2], now: u64) -> bool {
+    if sticks != [false, true] {
+        RIGHT_ALONE_SINCE_US.store(0, Ordering::Relaxed);
+        return false;
+    }
+    let since = match RIGHT_ALONE_SINCE_US.load(Ordering::Relaxed) {
+        0 => {
+            // (`max(1)`: 0 means "not so".)
+            RIGHT_ALONE_SINCE_US.store(now.max(1), Ordering::Relaxed);
+            now
+        }
+        since => since,
+    };
+    now.saturating_sub(since) >= RIGHT_ALONE_US
 }
 
 /// `FERVOR_HUD_LOG=1`: one line per HUD component the title adds, removes, shows
@@ -783,8 +812,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::{
-        BASE, BLEND_US, HudMenuState, IMAGE_BASE, Latch, active, camera_live, hud_query_base, note_hud_menu,
-        parse_direct_camera, resolve_hud_state,
+        BASE, BLEND_US, HudMenuState, IMAGE_BASE, Latch, RIGHT_ALONE_SINCE_US, RIGHT_ALONE_US, active, camera_live,
+        hud_query_base, note_hud_menu, parse_direct_camera, resolve_hud_state, right_alone_long_enough,
     };
 
     /// Another camera that asks in the same title frame gets the frame's motion however late it
@@ -819,6 +848,21 @@ mod tests {
         assert_eq!(super::HUD_QUICK_SELECT, 0x2c79_0e9c);
         assert_eq!(super::HUD_PAUSE_MENU, 0x01c4_6ad2);
         assert_eq!(super::HUD_SHOP_MENU, 0x4ce0_2008);
+    }
+
+    #[test]
+    fn the_right_stick_s_icons_alone_count_as_a_puzzle_after_a_while() {
+        RIGHT_ALONE_SINCE_US.store(0, Ordering::Relaxed);
+        assert!(!right_alone_long_enough([false, true], 1_000_000));
+        assert!(!right_alone_long_enough([false, true], 1_000_000 + RIGHT_ALONE_US - 1));
+        assert!(right_alone_long_enough([false, true], 1_000_000 + RIGHT_ALONE_US));
+        // Both sticks' icons, or none, start the count again.
+        assert!(!right_alone_long_enough([true, true], 1_400_000));
+        assert!(!right_alone_long_enough([false, true], 1_500_000));
+        assert!(!right_alone_long_enough([false, false], 1_600_000));
+        assert!(!right_alone_long_enough([false, true], 1_700_000));
+        assert!(right_alone_long_enough([false, true], 1_700_000 + RIGHT_ALONE_US));
+        RIGHT_ALONE_SINCE_US.store(0, Ordering::Relaxed);
     }
 
     #[test]
