@@ -77,4 +77,4 @@ LICENSE
 -------
 Fervor is free software under the GNU General Public License, version 3 or
 later (LICENSE.txt). It comes with ABSOLUTELY NO WARRANTY.
-Source code and credits: https://github.com/fervor-dev/fervor
+Source code and credits: https://github.com/fervorlabs/fervor

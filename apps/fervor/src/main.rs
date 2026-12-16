@@ -2294,8 +2294,8 @@ impl App {
                     );
                     ui.add_space(6.0);
                     ui.hyperlink_to(
-                        "Source code and credits: github.com/fervor-dev/fervor",
-                        "https://github.com/fervor-dev/fervor",
+                        "Source code and credits: github.com/fervorlabs/fervor",
+                        "https://github.com/fervorlabs/fervor",
                     );
                 });
             });

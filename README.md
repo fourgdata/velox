@@ -108,7 +108,7 @@ against that baseline with `tools/frame-report/frame_report.py`.
 ## Installing
 
 1. Download the newest `fervor-X.Y.Z.zip` from
-   [Releases](https://github.com/fervor-dev/fervor/releases).
+   [Releases](https://github.com/fervorlabs/fervor/releases).
 2. Unpack it into a new, empty folder (or over an existing Fervor folder). It
    runs on its own: no LarpCity files are needed.
 3. Open `Fervor.exe`. On the Setup tab, choose the game folder, set the

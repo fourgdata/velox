@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const REPO: &str = "fervor-dev/fervor";
+pub const REPO: &str = "fervorlabs/fervor";
 pub const BUILDS: &str = "_builds";
 
 #[derive(Clone, Debug, PartialEq)]
