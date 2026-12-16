@@ -4758,7 +4758,7 @@ fn preload_asked(value: Option<&str>) -> bool {
 
 /// Whether this run is a preload run (`FERVOR_PRELOAD`, [`preload_asked`]),
 /// which leaves before the title gets any input.
-pub(crate) fn preload_run() -> bool {
+pub fn preload_run() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| preload_asked(std::env::var("FERVOR_PRELOAD").ok().as_deref()))
 }
