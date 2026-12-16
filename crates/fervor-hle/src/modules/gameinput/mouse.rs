@@ -2764,6 +2764,12 @@ pub fn mouse_captured() -> bool {
     CAPTURED.load(Ordering::Relaxed)
 }
 
+/// The window raw mouse input is registered to (0: none yet).
+#[cfg(windows)]
+pub fn raw_input_window() -> usize {
+    raw_input_hwnd()
+}
+
 fn reset_look_filter() {
     let mut f = LOOK_FILTER.lock().unwrap_or_else(|e| e.into_inner());
     f.vx = 0.0;

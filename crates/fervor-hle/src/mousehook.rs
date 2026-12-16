@@ -84,6 +84,10 @@ static LAST_MOTION_US: AtomicU64 = AtomicU64::new(0);
 static TAKES: AtomicU64 = AtomicU64::new(0);
 static EMPTY_WHILE_MOVING: AtomicU64 = AtomicU64::new(0);
 static LATE_SAME_FRAME: AtomicU64 = AtomicU64::new(0);
+/// Raw mouse packets read from the window's queue just before a look, since the last report.
+static READ_BEFORE_LOOK: AtomicU64 = AtomicU64::new(0);
+/// Whether the look's thread and the window's were said in the log.
+static THREADS_SAID: AtomicBool = AtomicBool::new(false);
 static LAST_REPORT_US: AtomicU64 = AtomicU64::new(0);
 
 /// A hand-out of motion: the title frame and time it was taken at, the counts, and the cameras
@@ -302,11 +306,59 @@ fn report_looks(now: u64) {
     let takes = TAKES.swap(0, Ordering::Relaxed);
     let empty = EMPTY_WHILE_MOVING.swap(0, Ordering::Relaxed);
     let late = LATE_SAME_FRAME.swap(0, Ordering::Relaxed);
+    let read = READ_BEFORE_LOOK.swap(0, Ordering::Relaxed);
     if last != 0 {
         tracing::info!(
-            "mouse camera: since the last line {takes} hand-outs of motion, {empty} of them found none while the mouse moved; {late} cameras asked later than {} ms in the same frame and were given the frame's motion",
+            "mouse camera: since the last line {takes} hand-outs of motion, {empty} of them found none while the mouse moved; {late} cameras asked later than {} ms in the same frame and were given the frame's motion; {read} mouse packets read from the window's queue just before a look",
             BLEND_US as f64 / 1000.0
         );
+    }
+}
+
+/// Reads the raw mouse input still queued for the game's window, when the title asks for the
+/// look on the thread that owns that window. The title reads its messages at a point of its own
+/// in the frame: a look that came before that read found the newest motion not yet counted, and
+/// the view stopped for a frame while the mouse moved, then turned twice as far. A look on
+/// another thread cannot read that queue; the log says which it is, once.
+fn read_queued_input() {
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetWindowThreadProcessId, MSG, PM_REMOVE, PeekMessageW, WM_INPUT,
+    };
+    /// At most this many packets a look (a 1000 Hz mouse sends about 40 in a 25 fps frame).
+    const MOST: u64 = 512;
+    let hwnd = mouse::raw_input_window();
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: plain calls on a window handle (a stale one makes them fail) and a local message;
+    // the message is dispatched on the thread that owns the window, as its own pump would.
+    unsafe {
+        let owner = GetWindowThreadProcessId(hwnd as _, std::ptr::null_mut());
+        let here = GetCurrentThreadId();
+        if !THREADS_SAID.swap(true, Ordering::Relaxed) {
+            if owner == here {
+                tracing::info!(
+                    "mouse camera: the title asks for the look on its window's thread ({here}): the mouse input queued for the window is read just before each look"
+                );
+            } else {
+                tracing::info!(
+                    "mouse camera: the title asks for the look on thread {here} and reads its window's messages on thread {owner}: a look gets the motion that thread has read"
+                );
+            }
+        }
+        if owner != here {
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        let mut read = 0u64;
+        while read < MOST && PeekMessageW(&mut msg, hwnd as _, WM_INPUT, WM_INPUT, PM_REMOVE) != 0 {
+            DispatchMessageW(&msg);
+            read += 1;
+        }
+        if read > 0 {
+            READ_BEFORE_LOOK.fetch_add(read, Ordering::Relaxed);
+        }
     }
 }
 
@@ -341,6 +393,7 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
         return;
     }
+    read_queued_input();
     let base = BASE.load(Ordering::Relaxed);
     // SAFETY: the hook is in only with `BASE` the mapped image; `base + ENGINE_TIME_MS` lies inside
     // its mapped `.data` (the title's frame time, set once a frame).
