@@ -49,8 +49,13 @@ const HUD_SHOP_MENU: u32 = crate::namehash::joaat("shop_menu");
 const DEFAULT_CAMERA_SENS: f32 = 0.0015;
 /// The camera counts as live while the title asked for it this recently.
 const LIVE_US: u64 = 100_000;
-/// A second look camera that asks within this time gets the same motion.
+/// A second look camera that asks within this time gets the same motion (and any that asks in
+/// the same title frame, [`ENGINE_TIME_MS`]).
 const BLEND_US: u64 = 1_500;
+/// How often the look report is written, while the mouse turned the camera.
+const REPORT_US: u64 = 10_000_000;
+/// The mouse counts as moving this long after its last motion.
+const MOVING_US: u64 = 40_000;
 /// Maximum age of the cached radial-wheel hint before falling back to a live HUD check.
 const RADIAL_HINT_MAX_AGE_US: u64 = 50_000;
 
@@ -70,8 +75,49 @@ static CAM_DX: AtomicI32 = AtomicI32::new(0);
 static CAM_DY: AtomicI32 = AtomicI32::new(0);
 /// When the title last asked for the camera (µs since [`START`]; 0: never).
 static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-/// `(block, when, dx, dy)` of the last hand-out, for the second camera.
-static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
+/// The last hand-out, for the other cameras that ask in the same frame.
+static BLEND_LATCH: Mutex<Latch> = Mutex::new(Latch::EMPTY);
+/// When the mouse last moved (µs since [`START`]; 0: never).
+static LAST_MOTION_US: AtomicU64 = AtomicU64::new(0);
+/// Since the last look report: hand-outs of new motion, those that found none while the mouse
+/// moved, and cameras given a frame's motion only by the frame (later than [`BLEND_US`]).
+static TAKES: AtomicU64 = AtomicU64::new(0);
+static EMPTY_WHILE_MOVING: AtomicU64 = AtomicU64::new(0);
+static LATE_SAME_FRAME: AtomicU64 = AtomicU64::new(0);
+static LAST_REPORT_US: AtomicU64 = AtomicU64::new(0);
+
+/// A hand-out of motion: the title frame and time it was taken at, the counts, and the cameras
+/// (look blocks) given it so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Latch {
+    frame_ms: u32,
+    us: u64,
+    dx: i32,
+    dy: i32,
+    served: [usize; 4],
+}
+
+impl Latch {
+    const EMPTY: Latch = Latch { frame_ms: 0, us: 0, dx: 0, dy: 0, served: [0; 4] };
+
+    /// Whether `block` gets this hand-out's motion again: it is another camera, not yet given
+    /// it, asking in the same title frame or within [`BLEND_US`]; and, if so, whether only the
+    /// frame said so.
+    fn shares_with(&self, block: usize, frame_ms: u32, now: u64) -> Option<bool> {
+        if self.served[0] == 0 || self.served.contains(&block) {
+            return None;
+        }
+        let soon = now.saturating_sub(self.us) < BLEND_US;
+        (soon || frame_ms == self.frame_ms).then_some(!soon)
+    }
+
+    /// Notes `block` as given this hand-out (a fifth camera is not noted: it shares again).
+    fn serve(&mut self, block: usize) {
+        if let Some(slot) = self.served.iter_mut().find(|b| **b == 0) {
+            *slot = block;
+        }
+    }
+}
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn parse_direct_camera(value: Option<&str>) -> bool {
@@ -193,6 +239,9 @@ pub fn add_motion(dx: i32, dy: i32) {
     if BASE.load(Ordering::Relaxed) != 0 {
         CAM_DX.fetch_add(dx, Ordering::Relaxed);
         CAM_DY.fetch_add(dy, Ordering::Relaxed);
+        if dx != 0 || dy != 0 {
+            LAST_MOTION_US.store(now_us(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -213,22 +262,52 @@ pub fn camera_live() -> bool {
     last != 0 && now_us().saturating_sub(last) < LIVE_US && !cached_radial_wheel_active()
 }
 
-/// The motion since the last hand-out; repeated for the second camera that
-/// asks within [`BLEND_US`]. Motion gathered while the camera was not asked
-/// for (menus, the map) is dropped, so the view does not jump afterwards.
-fn take_motion(block: usize) -> (i32, i32) {
+/// The motion since the last hand-out; repeated for each other camera (look block) that asks in
+/// the same title frame `frame_ms`, or within [`BLEND_US`]. (At a low frame rate the title's
+/// second camera can ask a few milliseconds after the first: by time alone it then got the
+/// motion of those milliseconds, nearly none, and the view stopped turning for that frame.)
+/// Motion gathered while the camera was not asked for (menus, the map) is dropped, so the view
+/// does not jump afterwards.
+fn take_motion(block: usize, frame_ms: u32) -> (i32, i32) {
     let now = now_us();
     let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
     let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_dx, last_dy) = *latch;
-    if block != last_block && last_block != 0 && now.saturating_sub(last_us) < BLEND_US {
-        return (last_dx, last_dy);
+    if let Some(by_frame_only) = latch.shares_with(block, frame_ms, now) {
+        latch.serve(block);
+        if by_frame_only {
+            LATE_SAME_FRAME.fetch_add(1, Ordering::Relaxed);
+        }
+        return (latch.dx, latch.dy);
     }
     let dx = CAM_DX.swap(0, Ordering::AcqRel);
     let dy = CAM_DY.swap(0, Ordering::AcqRel);
     let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US { (0, 0) } else { (dx, dy) };
-    *latch = (block, now, dx, dy);
+    TAKES.fetch_add(1, Ordering::Relaxed);
+    if dx == 0 && dy == 0 && now.saturating_sub(LAST_MOTION_US.load(Ordering::Relaxed)) < MOVING_US {
+        EMPTY_WHILE_MOVING.fetch_add(1, Ordering::Relaxed);
+    }
+    *latch = Latch { frame_ms, us: now, dx, dy, served: [block, 0, 0, 0] };
     (dx, dy)
+}
+
+/// Every [`REPORT_US`] while the mouse turns the camera: how the motion was handed out.
+fn report_looks(now: u64) {
+    let last = LAST_REPORT_US.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < REPORT_US
+        || now.saturating_sub(LAST_MOTION_US.load(Ordering::Relaxed)) >= REPORT_US
+        || LAST_REPORT_US.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err()
+    {
+        return;
+    }
+    let takes = TAKES.swap(0, Ordering::Relaxed);
+    let empty = EMPTY_WHILE_MOVING.swap(0, Ordering::Relaxed);
+    let late = LATE_SAME_FRAME.swap(0, Ordering::Relaxed);
+    if last != 0 {
+        tracing::info!(
+            "mouse camera: since the last line {takes} hand-outs of motion, {empty} of them found none while the mouse moved; {late} cameras asked later than {} ms in the same frame and were given the frame's motion",
+            BLEND_US as f64 / 1000.0
+        );
+    }
 }
 
 unsafe extern "C" fn look_entered(regs: *mut Regs) {
@@ -262,12 +341,16 @@ unsafe extern "C" fn look_returned(_rax: u64, slot: *mut u64) {
         LAST_LOOK_US.store(now_us(), Ordering::Relaxed);
         return;
     }
-    let (dx, dy) = take_motion(block as usize);
+    let base = BASE.load(Ordering::Relaxed);
+    // SAFETY: the hook is in only with `BASE` the mapped image; `base + ENGINE_TIME_MS` lies inside
+    // its mapped `.data` (the title's frame time, set once a frame).
+    let frame_ms = unsafe { ((base + ENGINE_TIME_MS) as *const u32).read_unaligned() };
+    let (dx, dy) = take_motion(block as usize, frame_ms);
+    report_looks(now_us());
     if dx == 0 && dy == 0 {
         return;
     }
     let _ = std::panic::catch_unwind(|| {
-        let base = BASE.load(Ordering::Relaxed);
         let sens = *CAMERA_SENS * mouse::camera_look_sensitivity();
         let invert_y = mouse::look_invert_y();
         // SAFETY: `block` is the live `LookInputBlock` whose callee just
@@ -635,9 +718,33 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::{
-        BASE, HudMenuState, IMAGE_BASE, active, camera_live, hud_query_base, note_hud_menu,
+        BASE, BLEND_US, HudMenuState, IMAGE_BASE, Latch, active, camera_live, hud_query_base, note_hud_menu,
         parse_direct_camera, resolve_hud_state,
     };
+
+    /// Another camera that asks in the same title frame gets the frame's motion however late it
+    /// asks; each camera gets it once; a new frame needs new motion.
+    #[test]
+    fn a_frame_s_motion_goes_to_each_camera_of_that_frame_once() {
+        let mut latch = Latch { frame_ms: 500, us: 1_000, dx: 7, dy: -2, served: [0xa0, 0, 0, 0] };
+        // The camera that took it: no second share.
+        assert_eq!(latch.shares_with(0xa0, 500, 1_100), None);
+        // Another camera soon after: shared, by time.
+        assert_eq!(latch.shares_with(0xb0, 500, 1_000 + BLEND_US - 1), Some(false));
+        // Another camera 6 ms later in the same frame: shared, by the frame alone.
+        assert_eq!(latch.shares_with(0xb0, 500, 7_000), Some(true));
+        latch.serve(0xb0);
+        assert_eq!(latch.shares_with(0xb0, 500, 7_100), None);
+        // A later frame: new motion.
+        assert_eq!(latch.shares_with(0xc0, 533, 40_000), None);
+        // Nothing handed out yet: nothing to share.
+        assert_eq!(Latch::EMPTY.shares_with(0xa0, 0, 0), None);
+        // A fifth camera is not noted, and shares again (as before, by time or frame).
+        let mut full = Latch { served: [1, 2, 3, 4], ..latch };
+        full.serve(5);
+        assert_eq!(full.served, [1, 2, 3, 4]);
+        assert_eq!(full.shares_with(5, 500, 7_000), Some(true));
+    }
 
     static TEST_STATE_LOCK: Mutex<()> = Mutex::new(());
 
