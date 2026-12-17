@@ -49,14 +49,19 @@ Fervor started from gave 20 to 30 fps in the city.
   `FERVOR_OPT_RECORD_PRIORITY`, on by default in Fervor), and its threads flush
   denormal floats to zero, which spares the CPU's slow path for them
   (`FERVOR_DENORMALS=keep` turns it off).
-- **Deferred command lists (opt-in):** the game's command-list calls only
-  write their arguments down, and Fervor's own threads translate them for
-  Direct3D 12, bound to the P-cores, so the game's threads go back to the
-  game sooner (Fervor's `FERVOR_DEFER_LISTS`). Copies of buffers no longer
-  wait for the card's render-target and depth work to drain (Fervor's
-  `FERVOR_SCOPED_COPY_BARRIER`). Both are off by default while a texture and
-  model corruption seen with them on is looked into. Either can be turned on
-  with `=1` in `extra.env`.
+- **Deferred command lists and fewer barriers:** the game's command-list
+  calls only write their arguments down, and Fervor's own threads translate
+  them for Direct3D 12, bound to the P-cores, so the game's threads go back to
+  the game sooner (Fervor's `FERVOR_DEFER_LISTS`). Back-to-back barriers are
+  merged and narrowed and repeated render-target binds dropped
+  (`FERVOR_BARRIER_COALESCE`, `FERVOR_DEEP_BARRIERS`,
+  `FERVOR_SYNC_AFTER_COMPUTE`, `FERVOR_OPT_RTV_DEDUP`), so the card waits less
+  between lists. All five are on by default in Fervor; `=0` in `extra.env`
+  turns any of them off. Two copy switches stay off, because with them on
+  distant textures showed colour noise: buffer copies that do not wait for the
+  card's render-target and depth work (`FERVOR_SCOPED_COPY_BARRIER`) and
+  batched copy barriers (`FERVOR_COPY_BATCH_BARRIERS`). Either can be turned
+  on with `=1` in `extra.env`.
 - **Less RAM in use:** the NVIDIA driver maps its shader cache files into the
   game and the pages it read while the pipelines were made stayed counted as
   RAM in use for the whole session (gigabytes on a large cache). Fervor gives

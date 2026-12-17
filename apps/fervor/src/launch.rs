@@ -25,19 +25,35 @@ pub fn hidden(cmd: &mut Command) -> &mut Command {
 pub const ENGINE_EXE: &str = "fervor-engine.exe";
 
 /// Engine switches Fervor turns on for every start; `extra.env`, read after
-/// them, can turn each off. `FERVOR_COMMITTED_RT_PLACED_TEST`: render targets
-/// in a heap of their own (upstream #3285: on the NVIDIA driver a committed
-/// one takes three times its size of card memory). `FERVOR_OPT_RECORD_PRIORITY`:
-/// the threads that record the command lists raised to the title's job
-/// threads' priority (upstream #6004).
+/// them, can turn each off (`=0`). `FERVOR_COMMITTED_RT_PLACED_TEST`: render
+/// targets in a heap of their own (upstream #3285: on the NVIDIA driver a
+/// committed one takes three times its size of card memory).
+/// `FERVOR_OPT_RECORD_PRIORITY`: the threads that record the command lists
+/// raised to the title's job threads' priority (upstream #6004).
 ///
-/// `FERVOR_DEFER_LISTS` (upstream #6273) and `FERVOR_SCOPED_COPY_BARRIER`
-/// (upstream #6560) stay at the engine's default (off): with both on, a fresh
-/// install showed a model with a wrong texture and one with most of its head
-/// missing. `extra.env` can still turn either on (`=1`).
-const FERVOR_DEFAULTS: [(&str, &str); 2] = [
+/// `FERVOR_DEFER_LISTS` (upstream #6273): the title's list calls are written
+/// down and translated by threads of ours, so the title hands its lists to the
+/// card sooner. `FERVOR_BARRIER_COALESCE`, `FERVOR_DEEP_BARRIERS`,
+/// `FERVOR_SYNC_AFTER_COMPUTE` and `FERVOR_OPT_RTV_DEDUP`: fewer and narrower
+/// barriers and no repeated render-target binds, so the card waits less
+/// between lists. In a city drive on an RTX 5070 Laptop (card-bound) the five
+/// together took the median from 25.2 to 27.3 fps and the slowest tenth from
+/// 22.6 to 24.9, the card idle per frame from 3.1 to 1.0 ms. Deferred lists
+/// alone gave nothing (25.4): the card then waited on its other queues
+/// instead, which the barrier switches cut.
+///
+/// `FERVOR_COPY_BATCH_BARRIERS` and `FERVOR_SCOPED_COPY_BARRIER` (upstream
+/// #6560) stay at the engine's default (off): with them on as well, distant
+/// trees showed colour noise, the look of a texture read before its copy
+/// landed. `extra.env` can still turn either on (`=1`).
+const FERVOR_DEFAULTS: [(&str, &str); 7] = [
     ("FERVOR_COMMITTED_RT_PLACED_TEST", "1"),
     ("FERVOR_OPT_RECORD_PRIORITY", "1"),
+    ("FERVOR_DEFER_LISTS", "1"),
+    ("FERVOR_BARRIER_COALESCE", "1"),
+    ("FERVOR_DEEP_BARRIERS", "1"),
+    ("FERVOR_SYNC_AFTER_COMPUTE", "1"),
+    ("FERVOR_OPT_RTV_DEDUP", "1"),
 ];
 
 pub fn engine(root: &Path) -> Option<PathBuf> {
@@ -313,6 +329,31 @@ mod tests {
             safe(&play_command(&root, &Settings::default(), &log).unwrap()).as_deref(),
             Some("0")
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The faster list and barrier switches reach every start, `extra.env`
+    /// turns any of them off, and the two copy switches stay unset.
+    #[test]
+    fn the_speed_switches_are_on_unless_extra_env_says_off() {
+        let root = temp("speed");
+        let on = variables(&root, &Settings::default());
+        for name in [
+            "FERVOR_DEFER_LISTS",
+            "FERVOR_BARRIER_COALESCE",
+            "FERVOR_DEEP_BARRIERS",
+            "FERVOR_SYNC_AFTER_COMPUTE",
+            "FERVOR_OPT_RTV_DEDUP",
+        ] {
+            assert_eq!(variable(&on, name).as_deref(), Some("1"), "{name}");
+        }
+        for name in ["FERVOR_COPY_BATCH_BARRIERS", "FERVOR_SCOPED_COPY_BARRIER"] {
+            assert_eq!(variable(&on, name), None, "{name}");
+        }
+        fs::write(root.join("extra.env"), "FERVOR_DEFER_LISTS=0\r\n").unwrap();
+        let off = variables(&root, &Settings::default());
+        assert_eq!(variable(&off, "FERVOR_DEFER_LISTS").as_deref(), Some("0"));
+        assert_eq!(variable(&off, "FERVOR_DEEP_BARRIERS").as_deref(), Some("1"));
         let _ = fs::remove_dir_all(&root);
     }
 
