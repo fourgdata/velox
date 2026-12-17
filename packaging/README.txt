@@ -31,8 +31,9 @@ shaders, when they need it) stays at the top right on every page.
                 as you change them.
   Play tab      PLAY, and Prepare shaders: after an update the game builds
                 its shaders at its menu (20 to 30 minutes); Prepare shaders
-                builds them before you play, with a progress bar and the
-                game minimized, so the game then starts straight away.
+                builds them before you play, with a progress bar and
+                nothing of the game on the screen, so the game then starts
+                straight away.
   Mods tab      Fervor comes without mods: download the ones you want, then add
                 their files or their .zip here (or drop them on the window).
                 Turn each mod on or off, or all of them at once. If the game

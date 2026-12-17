@@ -318,7 +318,7 @@ impl App {
                     began: Instant::now(),
                     fingerprint,
                 });
-                self.note = "Preparing shaders: the game's window opens at its menu and closes by itself when they are done.".to_owned();
+                self.note = "Preparing shaders: the game runs hidden and stops by itself when they are done.".to_owned();
             }
             Err(e) => self.note = e,
         }
@@ -1005,7 +1005,7 @@ impl App {
                 look::chip(ui, WARN, "Not prepared for this engine and these settings");
             });
             ui.label(
-                RichText::new("Prepare them now so the game starts straight away: 20 to 30 minutes after an update, a minute or two when little changed. The game stays minimized while they are made.")
+                RichText::new("Prepare them now so the game starts straight away: 20 to 30 minutes after an update, a minute or two when little changed. Nothing of the game shows while they are made: the progress is here.")
                     .small()
                     .color(WEAK),
             );

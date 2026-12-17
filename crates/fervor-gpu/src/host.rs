@@ -22589,6 +22589,9 @@ impl Host {
                 .trim()
                 .to_ascii_lowercase();
             match display_mode.as_str() {
+                // A preload run's window stays hidden: sized over the monitor, a
+                // minimized one was drawn there all the same.
+                _ if crate::pipeline::preload_run() => {}
                 "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" => {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                         Some(hwnd),
@@ -22840,13 +22843,26 @@ fn hooked_window_usable(hwnd: HWND) -> bool {
     window_sized(hwnd) || window_minimized(hwnd)
 }
 
+/// Whether a window counts as shown for the choice of the window to present
+/// to: a visible one, or in a preload run (Prepare shaders) one of the
+/// title's, which that run keeps hidden (`fervor_hle`'s `FirstShow`).
+fn counts_as_shown(visible: bool, hooked: bool, preload: bool) -> bool {
+    visible || (hooked && preload)
+}
+
+/// For a window of the title's ([`TITLE_WINDOWS`]): alive, top level, shown
+/// ([`counts_as_shown`]) and usable.
 fn window_top_level_visible_and_usable(hwnd: HWND) -> bool {
     // SAFETY: plain User32 state queries on `hwnd`; `EnumWindows` only visits
     // top-level root windows, so `GetAncestor(..., GA_ROOT) == hwnd` prevents
     // child windows from triggering per-frame enumeration.
     (unsafe {
         IsWindow(Some(hwnd)).as_bool()
-            && IsWindowVisible(hwnd).as_bool()
+            && counts_as_shown(
+                IsWindowVisible(hwnd).as_bool(),
+                true,
+                crate::pipeline::preload_run(),
+            )
             && GetAncestor(hwnd, GA_ROOT) == hwnd
     }) && hooked_window_usable(hwnd)
 }
@@ -22871,6 +22887,7 @@ fn select_title_window(exclude: Option<HWND>, skip_unadoptable: bool) -> (Option
         noted: Vec<(usize, bool)>,
         fallbacks: Vec<usize>,
         skip_unadoptable: bool,
+        preload: bool,
         found: Vec<Candidate>,
     }
     extern "system" fn visit(hwnd: HWND, state: LPARAM) -> windows::core::BOOL {
@@ -22884,10 +22901,14 @@ fn select_title_window(exclude: Option<HWND>, skip_unadoptable: bool) -> (Option
         // SAFETY: a window handle from the enumeration; `process` is local.
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut process));
+            let entry = state.noted.iter().find(|&&(h, _)| h == raw).copied();
             if process == windows::Win32::System::Threading::GetCurrentProcessId()
-                && IsWindowVisible(hwnd).as_bool()
+                && counts_as_shown(
+                    IsWindowVisible(hwnd).as_bool(),
+                    entry.is_some(),
+                    state.preload,
+                )
             {
-                let entry = state.noted.iter().find(|&&(h, _)| h == raw).copied();
                 if state.skip_unadoptable && entry.is_some_and(|(_, unadoptable)| unadoptable) {
                     return true.into();
                 }
@@ -22918,6 +22939,7 @@ fn select_title_window(exclude: Option<HWND>, skip_unadoptable: bool) -> (Option
         noted,
         fallbacks,
         skip_unadoptable,
+        preload: crate::pipeline::preload_run(),
         found: Vec::new(),
     };
     // SAFETY: the callback only appends to `state.found`, which outlives `EnumWindows`.
@@ -22972,8 +22994,9 @@ mod title_window_tests {
     use super::{
         Candidate, CreateWindowExW, DestroyWindow, HWND, SW_HIDE, SW_SHOWMINIMIZED, SW_SHOWNA,
         ShowWindow, TITLE_WINDOW_TEST_LOCK, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD,
-        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE, adoptable_title_window, forget_title_window,
-        is_noted_title_window, is_title_window, make_presenter_window, make_window,
+        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE, adoptable_title_window, counts_as_shown,
+        forget_title_window, is_noted_title_window, is_title_window, make_presenter_window,
+        make_window,
         mark_title_window_unadoptable, note_title_window, pick_title_window, select_title_window,
         should_check_adopt_title_window, window_alive, window_client_dims, window_minimized,
         window_sized,
@@ -22982,6 +23005,17 @@ mod title_window_tests {
 
     fn window(hwnd: usize, hooked: bool, sized: bool) -> Candidate {
         Candidate { hwnd, hooked, sized }
+    }
+
+    /// A preload run (Prepare shaders) keeps the title's window hidden and
+    /// presents to it all the same; no other hidden window counts.
+    #[test]
+    fn a_preload_run_counts_the_titles_hidden_window_as_shown() {
+        assert!(counts_as_shown(true, false, false));
+        assert!(counts_as_shown(true, true, true));
+        assert!(counts_as_shown(false, true, true));
+        assert!(!counts_as_shown(false, true, false));
+        assert!(!counts_as_shown(false, false, true));
     }
 
     struct TestWindow(HWND);
@@ -25202,11 +25236,13 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
+        // A preload run (Prepare shaders) shows nothing: its window stays hidden.
+        let shown = if crate::pipeline::preload_run() { WINDOW_STYLE(0) } else { WS_VISIBLE };
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("fervor"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            WS_OVERLAPPEDWINDOW | shown,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             rect.right - rect.left,

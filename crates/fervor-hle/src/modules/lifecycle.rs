@@ -210,28 +210,15 @@ pub extern "system" fn CreateWindowExA(
 }
 
 /// The title's `ShowWindow`, forwarded. In a preload run a top-level title
-/// window that would come onto the screen is shown minimized instead, as
-/// [`FirstShow`] opens one made visible.
+/// window stays hidden whatever the title asks, as [`FirstShow`] makes it.
 pub extern "system" fn ShowWindow(hwnd: HWND, cmd: wm::SHOW_WINDOW_CMD) -> windows_sys::core::BOOL {
-    let cmd = if fervor_gpu::pipeline::preload_run() && comes_on_screen(cmd) && top_level_title_window(hwnd) {
-        wm::SW_SHOWMINNOACTIVE
+    let cmd = if fervor_gpu::pipeline::preload_run() && top_level_title_window(hwnd) {
+        wm::SW_HIDE
     } else {
         cmd
     };
     // SAFETY: the title's own window and command, forwarded.
     unsafe { wm::ShowWindow(hwnd, cmd) }
-}
-
-/// Whether `cmd` puts a window on the screen (not hidden, not minimized).
-fn comes_on_screen(cmd: wm::SHOW_WINDOW_CMD) -> bool {
-    !matches!(
-        cmd,
-        wm::SW_HIDE
-            | wm::SW_MINIMIZE
-            | wm::SW_SHOWMINIMIZED
-            | wm::SW_SHOWMINNOACTIVE
-            | wm::SW_FORCEMINIMIZE
-    )
 }
 
 /// A window the title made (its procedure is ours) with no parent window.
@@ -246,41 +233,39 @@ fn top_level_title_window(hwnd: HWND) -> bool {
 }
 
 /// How a title window first appears. In a preload run (the launcher's
-/// Prepare shaders) the run only makes pipelines, so a visible top-level
-/// window opens minimized, without taking the focus: it never covers the
-/// screen, and its taskbar button still restores it. The presenter takes a
-/// minimized title window as it takes a shown one (`fervor_gpu` counts a
-/// minimized hooked window as usable).
+/// Prepare shaders) the run only makes pipelines, so a top-level window the
+/// title makes visible is made hidden and stays so: nothing of it on the
+/// screen and no taskbar button; the launcher shows the progress. A minimized
+/// window was not enough: the start's borderless switch sized it over the
+/// monitor, where it was drawn while still minimized. The presenter takes a
+/// hidden hooked title window in a preload run (`fervor_gpu`'s window choice).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FirstShow {
     AsAsked,
-    Minimized,
+    Hidden,
 }
 
 impl FirstShow {
     fn of(parent: HWND, style: u32, preload: bool) -> FirstShow {
         let top_level = parent.is_null() && style & wm::WS_CHILD == 0;
         if preload && top_level && style & wm::WS_VISIBLE != 0 {
-            FirstShow::Minimized
+            FirstShow::Hidden
         } else {
             FirstShow::AsAsked
         }
     }
 
-    /// The style the window is made with: a minimized one is made hidden,
-    /// then shown minimized, so it is never drawn on the screen.
+    /// The style the window is made with: a hidden one without `WS_VISIBLE`.
     fn style(self, style: u32) -> u32 {
         match self {
             FirstShow::AsAsked => style,
-            FirstShow::Minimized => style & !wm::WS_VISIBLE,
+            FirstShow::Hidden => style & !wm::WS_VISIBLE,
         }
     }
 
     fn show(self, hwnd: HWND) {
-        if self == FirstShow::Minimized && !hwnd.is_null() {
-            // SAFETY: a window this thread just made; the call only shows it.
-            unsafe { wm::ShowWindow(hwnd, wm::SW_SHOWMINNOACTIVE) };
-            tracing::info!("title window: opened minimized, as a preload run (Prepare shaders) shows nothing");
+        if self == FirstShow::Hidden && !hwnd.is_null() {
+            tracing::info!("title window: kept hidden, as a preload run (Prepare shaders) shows nothing");
         }
     }
 }
@@ -662,27 +647,17 @@ mod first_show_tests {
     use super::*;
 
     #[test]
-    fn only_a_visible_top_level_window_of_a_preload_run_opens_minimized() {
+    fn only_a_visible_top_level_window_of_a_preload_run_is_made_hidden() {
         let top = std::ptr::null_mut();
         let parent = 0x1234 as HWND;
         let visible = wm::WS_OVERLAPPEDWINDOW | wm::WS_VISIBLE;
-        assert_eq!(FirstShow::of(top, visible, true), FirstShow::Minimized);
+        assert_eq!(FirstShow::of(top, visible, true), FirstShow::Hidden);
         assert_eq!(FirstShow::of(top, visible, false), FirstShow::AsAsked);
         assert_eq!(FirstShow::of(top, wm::WS_OVERLAPPEDWINDOW, true), FirstShow::AsAsked);
         assert_eq!(FirstShow::of(parent, wm::WS_CHILD | wm::WS_VISIBLE, true), FirstShow::AsAsked);
         assert_eq!(FirstShow::of(top, wm::WS_CHILD | wm::WS_VISIBLE, true), FirstShow::AsAsked);
-        assert_eq!(FirstShow::Minimized.style(visible), wm::WS_OVERLAPPEDWINDOW);
+        assert_eq!(FirstShow::Hidden.style(visible), wm::WS_OVERLAPPEDWINDOW);
         assert_eq!(FirstShow::AsAsked.style(visible), visible);
-    }
-
-    #[test]
-    fn showing_on_screen_is_every_command_but_hide_and_minimize() {
-        for cmd in [wm::SW_SHOWNORMAL, wm::SW_SHOW, wm::SW_SHOWNA, wm::SW_SHOWNOACTIVATE, wm::SW_RESTORE, wm::SW_SHOWDEFAULT, wm::SW_SHOWMAXIMIZED] {
-            assert!(comes_on_screen(cmd), "{cmd}");
-        }
-        for cmd in [wm::SW_HIDE, wm::SW_MINIMIZE, wm::SW_SHOWMINIMIZED, wm::SW_SHOWMINNOACTIVE, wm::SW_FORCEMINIMIZE] {
-            assert!(!comes_on_screen(cmd), "{cmd}");
-        }
     }
 }
 
